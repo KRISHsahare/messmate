@@ -1,0 +1,98 @@
+[
+  {
+    "name": "Vithu Mauli Mess",
+    "area": "Sahakar Nagar",
+    "address": "19, Kambale Path, Sahakar Nagar, Pune 411009",
+    "food_type": "veg",
+    "price_per_meal": null,
+    "weekly_menu": {
+      "monday": { "breakfast": null, "lunch": null, "dinner": null },
+      "tuesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "wednesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "thursday": { "breakfast": null, "lunch": null, "dinner": null },
+      "friday": { "breakfast": null, "lunch": null, "dinner": null },
+      "saturday": { "breakfast": null, "lunch": null, "dinner": null },
+      "sunday": { "breakfast": null, "lunch": null, "dinner": null }
+    }
+  },
+  {
+    "name": "Jeevan Mess",
+    "area": "Parvati Paytha",
+    "address": "58/455, Shahu College Road, Parvati Paytha, Pune 411009",
+    "food_type": null,
+    "price_per_meal": null,
+    "weekly_menu": {
+      "monday": { "breakfast": null, "lunch": null, "dinner": null },
+      "tuesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "wednesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "thursday": { "breakfast": null, "lunch": null, "dinner": null },
+      "friday": { "breakfast": null, "lunch": null, "dinner": null },
+      "saturday": { "breakfast": null, "lunch": null, "dinner": null },
+      "sunday": { "breakfast": null, "lunch": null, "dinner": null }
+    }
+  },
+  {
+    "name": "Mom's Engineer Mess",
+    "area": "Parvati Paytha",
+    "address": "Flat 5, Dattashram Apartment, 79/B, opposite Paresh Apartment, Parvati Paytha, Pune 411009",
+    "food_type": null,
+    "price_per_meal": null,
+    "weekly_menu": {
+      "monday": { "breakfast": null, "lunch": null, "dinner": null },
+      "tuesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "wednesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "thursday": { "breakfast": null, "lunch": null, "dinner": null },
+      "friday": { "breakfast": null, "lunch": null, "dinner": null },
+      "saturday": { "breakfast": null, "lunch": null, "dinner": null },
+      "sunday": { "breakfast": null, "lunch": null, "dinner": null }
+    }
+  },
+  {
+    "name": "Kale Mess",
+    "area": "Parvati Paytha",
+    "address": "64, Shahu College Road, Shiv Darshan Road, Parvati Paytha, Pune 411009",
+    "food_type": null,
+    "price_per_meal": null,
+    "weekly_menu": {
+      "monday": { "breakfast": null, "lunch": null, "dinner": null },
+      "tuesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "wednesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "thursday": { "breakfast": null, "lunch": null, "dinner": null },
+      "friday": { "breakfast": null, "lunch": null, "dinner": null },
+      "saturday": { "breakfast": null, "lunch": null, "dinner": null },
+      "sunday": { "breakfast": null, "lunch": null, "dinner": null }
+    }
+  },
+  {
+    "name": "Oasis Canteen and Mess",
+    "area": "Parvati Paytha",
+    "address": "Rashtra Seva Dal, Sane Guruji Smarak, Sinhgad Road, Parvati Paytha, Pune 411030",
+    "food_type": null,
+    "price_per_meal": null,
+    "weekly_menu": {
+      "monday": { "breakfast": null, "lunch": null, "dinner": null },
+      "tuesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "wednesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "thursday": { "breakfast": null, "lunch": null, "dinner": null },
+      "friday": { "breakfast": null, "lunch": null, "dinner": null },
+      "saturday": { "breakfast": null, "lunch": null, "dinner": null },
+      "sunday": { "breakfast": null, "lunch": null, "dinner": null }
+    }
+  },
+  {
+    "name": "Suras Dining Hall",
+    "area": "Parvati Paytha",
+    "address": "Patil Plaza, Vanari Road, near Mitra Mandal, Parvati Paytha, Pune 411009",
+    "food_type": "veg",
+    "price_per_meal": null,
+    "weekly_menu": {
+      "monday": { "breakfast": null, "lunch": null, "dinner": null },
+      "tuesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "wednesday": { "breakfast": null, "lunch": null, "dinner": null },
+      "thursday": { "breakfast": null, "lunch": null, "dinner": null },
+      "friday": { "breakfast": null, "lunch": null, "dinner": null },
+      "saturday": { "breakfast": null, "lunch": null, "dinner": null },
+      "sunday": { "breakfast": null, "lunch": null, "dinner": null }
+    }
+  }
+]
