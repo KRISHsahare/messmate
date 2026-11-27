@@ -23,8 +23,8 @@ test.describe("administrator console", () => {
     await expect(
       page.getByRole("heading", { name: "Needs attention" }),
     ).toBeVisible();
-    // Hilltop's seeded ratings average below 2.5 stars.
-    await expect(page.getByText("Hilltop Boys Hostel Mess").first()).toBeVisible();
+    // The deterministic demo profile gives Sahyadri a sub-2.5 average.
+    await expect(page.getByText("Sahyadri Demo Mess").first()).toBeVisible();
   });
 
   test("a student comment appears in the admin feedback table", async ({ page, browser }) => {

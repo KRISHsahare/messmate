@@ -12,6 +12,8 @@
     "lint": "eslint",
     "seed": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/seed.mjs",
     "seed:pune": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/seed-pune.mjs",
+    "seed:demo": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/seed-demo.mjs",
+    "seed:demo:clear": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/clear-demo.mjs",
     "test:e2e": "next build && playwright test",
     "test:e2e:only": "playwright test",
     "check:security": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/check-security.mjs",
