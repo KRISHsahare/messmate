@@ -53,7 +53,9 @@ or push to the production branch. The first request applies the schema (it is
 idempotent, and guarded by a Postgres advisory lock so concurrent cold starts do
 not race) and then serves an empty database — production never seeds demo data.
 
-**5. Create the first admin**, from your machine, against the same database:
+**5. Create the first admin.** Sign up at `https://<project>.vercel.app/signup` —
+setting up your mess on the page that follows makes that account its secretary.
+No terminal needed. Or do it from your machine, against the same database:
 
 ```bash
 DATABASE_URL='postgres://…' npm run bootstrap -- --email you@hostel.edu \
@@ -109,12 +111,22 @@ database cannot ride along with a deploy either.
 
 ## First admin
 
+A fresh deployment needs no command. Open `/signup`, create an account, and the
+next page asks which mess you eat at. If the board has no messes yet, that same
+page sets one up — whoever creates a mess becomes its secretary and lands in
+`/admin`, where the menu, price, feedback, reports and student accounts are
+managed. Everyone who signs up afterwards picks that mess from the list.
+
+`npm run bootstrap` does the same from a terminal, for a scripted or repeatable
+setup:
+
 ```bash
 npm run bootstrap -- --email you@hostel.edu --mess "Sunrise Hostel Mess" \
   --location "Warje, Pune" --price 62
 ```
 
 * Creates the mess (id from a slug of its name) and the admin account.
+* `--no-mess` creates only the admin; they pick or set up a mess after signing in.
 * Without `--password` it generates one and prints it once — store it now.
 * `--force` resets the password of an existing admin instead of refusing.
 * `--help` lists every option (name, mess id, address, tagline, price).
@@ -170,7 +182,9 @@ and the health check at `/api/health`.
 
 1. Push the repo to GitHub, then Render → **New → Blueprint** → pick the repo.
 2. Apply. First build takes a few minutes; `next build` runs inside the image.
-3. When the service is live, open **Shell** and run the bootstrap command above.
+3. When the service is live, open the URL and sign up; setting up your mess on the
+   next page makes you its secretary. To create the admin from a shell instead,
+   run the bootstrap command above in **Shell**.
 4. Visit the URL, sign in, publish a menu, and confirm `/api/health` returns
    `{"ok":true}`.
 

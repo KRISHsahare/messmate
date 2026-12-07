@@ -19,8 +19,8 @@ npm run dev      # http://127.0.0.1:3000
 ```
 
 Other scripts: `npm run build`, `npm run start`, `npm run typecheck`, `npm test`,
-`npm run access` (the owner access console), `npm run bootstrap` (first admin for
-a new deployment) and `npm run backup` (on-demand SQLite backup).
+`npm run access` (the owner access console), `npm run bootstrap` (scripted first
+admin for a new deployment) and `npm run backup` (on-demand SQLite backup).
 
 Requires Node 20.9+ (tested on Node 24).
 
@@ -148,7 +148,7 @@ lib/
 tests/e2e/messmate.spec.ts    Playwright end-to-end suite
 playwright.config.ts          test server on :3100 + isolated database
 scripts/reset-test-data.mjs   clears the test database before a run
-scripts/bootstrap-admin.mjs   first mess + admin for a new deployment
+scripts/bootstrap-admin.mjs   scripted first mess + admin (the app can do it too)
 scripts/backup-db.mjs         online SQLite backup (VACUUM INTO + integrity check)
 scripts/backup-loop.mjs       daily backup loop started by the container
 scripts/container-entry.mjs   image entrypoint: optional restore, backups, server
@@ -184,8 +184,11 @@ actions — no page talks to a database directly.
 ### Deploying
 
 Production never seeds the demo accounts: an empty production database stays
-empty, and the first admin is created with `npm run bootstrap`. The demo password
-documented above exists only in development and the test suite (`lib/demo.ts`).
+empty. The first admin is made in the app — sign up at `/signup`, then set up your
+mess on the page that follows, which makes that account its secretary. Everyone
+else picks a mess there after signing up. `npm run bootstrap` does the same from a
+terminal when you want a scripted setup. The demo password documented above
+exists only in development and the test suite (`lib/demo.ts`).
 
 **Vercel** is supported through Postgres: add a Postgres store (Neon), set
 `DATABASE_URL`, deploy. Every route is server-rendered, the schema is applied on
