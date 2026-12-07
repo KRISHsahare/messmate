@@ -1,170 +1,312 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-
-import { ChatIcon, StarIcon } from "@/components/icons";
-import { buttonStyles } from "@/components/ui/button";
+import { Icon } from "@/components/icons";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Field } from "@/components/ui/field";
-import { PageHeading } from "@/components/ui/page-heading";
-import { Select } from "@/components/ui/select";
-import { listAllFeedback, parseFeedbackFilters } from "@/lib/data/admin";
-import { MEAL_META, MEAL_ORDER, formatMenuDate, formatTimestamp } from "@/lib/meals";
+import { Stars } from "@/components/ui/stars";
+import { requireAdmin } from "@/lib/auth";
+import { MEAL_LABEL, formatDate, formatDateTime, isValidISODate } from "@/lib/meals";
+import {
+  feedbackRows,
+  filterAndSortFeedback,
+  type FeedbackSort,
+} from "@/lib/queries";
+import { isMealType, MEAL_TYPES } from "@/lib/validation";
+import { setFeedbackVisibility } from "../actions";
 
-export const metadata = { title: "Feedback table" };
+export const metadata: Metadata = { title: "Feedback" };
 
-type SearchParams = Promise<{
-  from?: string;
-  to?: string;
-  meal?: string;
-  order?: string;
-}>;
-
-const ORDER_OPTIONS = [
-  { value: "date_desc", label: "Newest meal first" },
-  { value: "date_asc", label: "Oldest meal first" },
-  { value: "stars_desc", label: "Highest rating" },
-  { value: "stars_asc", label: "Lowest rating" },
-  { value: "student_asc", label: "Student A–Z" },
-  { value: "student_desc", label: "Student Z–A" },
+const SORTABLE: { field: FeedbackSort; label: string }[] = [
+  { field: "student", label: "Student" },
+  { field: "meal", label: "Meal" },
+  { field: "date", label: "Date" },
+  { field: "stars", label: "Stars" },
+  { field: "created", label: "Received" },
 ];
 
-function hasFilters(filters: { from?: string; to?: string; meal: string }) {
-  return Boolean(filters.from || filters.to || filters.meal !== "all");
+function sortLink(
+  field: FeedbackSort,
+  current: FeedbackSort,
+  direction: "asc" | "desc",
+  base: URLSearchParams,
+): string {
+  const query = new URLSearchParams(base);
+  query.set("sort", field);
+  query.set("dir", current === field && direction === "desc" ? "asc" : "desc");
+  return `/admin/feedback?${query.toString()}`;
 }
 
 export default async function AdminFeedbackPage({
   searchParams,
 }: {
-  searchParams: SearchParams;
+  searchParams: Promise<{
+    from?: string;
+    to?: string;
+    meal?: string;
+    sort?: string;
+    dir?: string;
+  }>;
 }) {
+  const user = await requireAdmin();
   const params = await searchParams;
-  const filters = parseFeedbackFilters(params);
-  const order = params.order ?? "date_desc";
-  const { rows, truncated } = await listAllFeedback(filters);
+
+  const from =
+    typeof params.from === "string" && isValidISODate(params.from)
+      ? params.from
+      : undefined;
+  const to =
+    typeof params.to === "string" && isValidISODate(params.to)
+      ? params.to
+      : undefined;
+  const meal =
+    typeof params.meal === "string" && isMealType(params.meal)
+      ? params.meal
+      : "all";
+  const sortFields: FeedbackSort[] = [
+    "created",
+    "stars",
+    "student",
+    "date",
+    "meal",
+  ];
+  const sort: FeedbackSort = sortFields.includes(params.sort as FeedbackSort)
+    ? (params.sort as FeedbackSort)
+    : "created";
+  const direction = params.dir === "asc" ? "asc" : "desc";
+
+  const rows = filterAndSortFeedback(feedbackRows(user.mess_id), {
+    from,
+    to,
+    mealType: meal,
+    sort,
+    direction,
+  });
+
+  const base = new URLSearchParams();
+  if (from) base.set("from", from);
+  if (to) base.set("to", to);
+  if (meal !== "all") base.set("meal", meal);
+  base.set("sort", sort);
+  base.set("dir", direction);
+
+  const rated = rows.filter((row) => row.stars !== null);
+  const average =
+    rated.length === 0
+      ? null
+      : rated.reduce((sum, row) => sum + (row.stars ?? 0), 0) / rated.length;
+
+  const hasFilters = Boolean(from || to || meal !== "all");
 
   return (
-    <div className="space-y-5">
-      <PageHeading
-        eyebrow="Feedback"
-        title="Every comment"
-        description="All written feedback across the messes, with the meal it describes and the stars the student gave."
-        action={
-          <span className="rounded-full bg-white px-4 py-2 text-sm font-extrabold text-cocoa-700 ring-1 ring-cream-300">
-            {rows.length} {rows.length === 1 ? "comment" : "comments"}
+    <div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-600">
+            Feedback table
+          </p>
+          <h1 className="mt-1.5 font-display text-3xl font-extrabold">
+            Every comment, in one place
+          </h1>
+          <p className="mt-1.5 text-sm text-cocoa-500">
+            Filter by date range or meal, then sort any column.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/admin/feedback/export?${base.toString()}`}
+            className="btn btn-secondary h-10 px-4 text-sm"
+            prefetch={false}
+          >
+            Export CSV
+          </Link>
+          <span className="chip bg-cream-200 px-3 py-2 text-cocoa-700">
+            {rows.length} comment{rows.length === 1 ? "" : "s"}
           </span>
-        }
-      />
+          <span className="chip bg-cream-200 px-3 py-2 text-cocoa-700">
+            <Stars value={average} size={12} />
+            {average === null ? "—" : average.toFixed(2)} avg
+          </span>
+        </div>
+      </div>
 
       <form
-        action="/admin/feedback"
         method="get"
-        className="grid gap-3 rounded-3xl bg-white p-4 shadow-[var(--shadow-card)] ring-1 ring-cream-200 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1.2fr_auto]"
+        className="card mt-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_auto]"
       >
-        <Field
-          id="feedback-from"
-          name="from"
-          label="From"
-          type="date"
-          defaultValue={filters.from ?? ""}
-        />
-        <Field
-          id="feedback-to"
-          name="to"
-          label="To"
-          type="date"
-          defaultValue={filters.to ?? ""}
-        />
-        <Select id="feedback-meal" name="meal" label="Meal" defaultValue={filters.meal}>
-          <option value="all">All meals</option>
-          {MEAL_ORDER.map((meal) => (
-            <option key={meal} value={meal}>
-              {MEAL_META[meal].label}
-            </option>
-          ))}
-        </Select>
-        <Select
-          id="feedback-order"
-          name="order"
-          label="Sort by"
-          defaultValue={ORDER_OPTIONS.some((option) => option.value === order) ? order : "date_desc"}
-        >
-          {ORDER_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </Select>
-        <div className="flex items-end gap-2">
-          <button type="submit" className={buttonStyles({ className: "h-14 px-5" })}>
+        <input type="hidden" name="sort" value={sort} />
+        <input type="hidden" name="dir" value={direction} />
+
+        <div>
+          <label className="label" htmlFor="from">
+            From
+          </label>
+          <input
+            id="from"
+            name="from"
+            type="date"
+            defaultValue={from ?? ""}
+            className="field"
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="to">
+            To
+          </label>
+          <input
+            id="to"
+            name="to"
+            type="date"
+            defaultValue={to ?? ""}
+            className="field"
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="meal">
+            Meal
+          </label>
+          <select
+            id="meal"
+            name="meal"
+            defaultValue={meal}
+            className="field"
+          >
+            <option value="all">All meals</option>
+            {MEAL_TYPES.map((mealType) => (
+              <option key={mealType} value={mealType}>
+                {MEAL_LABEL[mealType]}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-end">
+          <button type="submit" className="btn btn-primary h-12 w-full px-5 text-sm">
+            <Icon name="filter" size={16} />
             Apply
           </button>
-          {hasFilters(filters) || order !== "date_desc" ? (
-            <Link
-              href="/admin/feedback"
-              className={buttonStyles({ variant: "ghost", className: "h-14 px-3" })}
-            >
-              Clear
-            </Link>
-          ) : null}
+        </div>
+        <div className="flex items-end">
+          <Link
+            href="/admin/feedback"
+            className={`btn btn-secondary h-12 w-full px-5 text-sm ${
+              hasFilters ? "" : "pointer-events-none opacity-50"
+            }`}
+          >
+            Reset
+          </Link>
         </div>
       </form>
 
       {rows.length === 0 ? (
-        <EmptyState
-          icon={<ChatIcon className="size-6" />}
-          title="No comments match"
-          description="Try a wider date range or another meal — comments appear here the moment a student sends one."
-          action={
-            <Link href="/admin/feedback" className={buttonStyles({ variant: "secondary" })}>
-              Reset filters
-            </Link>
-          }
-        />
+        <div className="mt-5">
+          <EmptyState
+            icon="message"
+            title="No comments match these filters"
+            description={
+              hasFilters
+                ? "Try a wider date range or a different meal."
+                : "Students can add a comment whenever they rate a meal."
+            }
+          />
+        </div>
       ) : (
         <>
-          <div className="hidden overflow-hidden rounded-3xl bg-white shadow-[var(--shadow-card)] ring-1 ring-cream-200 md:block">
-            <table className="w-full border-collapse text-left text-sm">
+          <div className="mt-5 hidden overflow-hidden rounded-3xl border border-cream-300 bg-cream-50 shadow-card md:block">
+            <table className="w-full text-left text-sm">
               <caption className="sr-only">
-                Student feedback with meal, date, rating and comment
+                Student feedback, filterable and sortable
               </caption>
-              <thead>
-                <tr className="border-b border-cream-200 bg-cream-50 text-[11px] font-extrabold tracking-[0.08em] text-cocoa-400 uppercase">
-                  <th scope="col" className="px-4 py-3">Student</th>
-                  <th scope="col" className="px-4 py-3">Meal</th>
-                  <th scope="col" className="px-4 py-3">Stars</th>
-                  <th scope="col" className="px-4 py-3">Comment</th>
-                  <th scope="col" className="px-4 py-3">Sent</th>
+              <thead className="bg-cream-100">
+                <tr>
+                  {SORTABLE.map((column) => {
+                    const active = sort === column.field;
+                    return (
+                      <th
+                        key={column.field}
+                        scope="col"
+                        aria-sort={
+                          active
+                            ? direction === "asc"
+                              ? "ascending"
+                              : "descending"
+                            : "none"
+                        }
+                        className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-[0.1em] text-cocoa-500"
+                      >
+                        <Link
+                          href={sortLink(column.field, sort, direction, base)}
+                          className={`inline-flex items-center gap-1 hover:text-cocoa-900 ${
+                            active ? "text-brand-700" : ""
+                          }`}
+                        >
+                          {column.label}
+                          <span aria-hidden="true">
+                            {active ? (direction === "asc" ? "↑" : "↓") : "↕"}
+                          </span>
+                        </Link>
+                      </th>
+                    );
+                  })}
+                  <th
+                    scope="col"
+                    className="px-4 py-3 text-[11px] font-bold uppercase tracking-[0.1em] text-cocoa-500"
+                  >
+                    Comment
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-200">
                 {rows.map((row) => (
-                  <tr key={row.id} className="align-top">
-                    <td className="px-4 py-3">
-                      <p className="font-extrabold text-cocoa-900">{row.studentName}</p>
-                      <p className="text-xs font-semibold text-cocoa-400">{row.messName}</p>
+                  <tr key={row.id} className="align-top hover:bg-cream-100/60">
+                    <td className="whitespace-nowrap px-4 py-3 font-bold text-cocoa-900">
+                      {row.studentName}
                     </td>
-                    <td className="px-4 py-3">
-                      <p className="font-bold text-cocoa-700">
-                        {MEAL_META[row.mealType].label}
-                      </p>
-                      <p className="text-xs font-semibold text-cocoa-400">
-                        {formatMenuDate(row.menuDate)}
-                      </p>
+                    <td className="whitespace-nowrap px-4 py-3 text-cocoa-700">
+                      {row.mealType ? MEAL_LABEL[row.mealType] : "—"}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="whitespace-nowrap px-4 py-3 text-cocoa-700">
+                      {row.menuDate ? formatDate(row.menuDate) : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
                       {row.stars === null ? (
-                        <span className="text-xs font-semibold text-cocoa-400">–</span>
+                        <span className="text-xs text-cocoa-300">No rating</span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-1 text-xs font-extrabold text-brand-700">
-                          <StarIcon className="size-3.5 text-star" />
-                          {row.stars}
-                        </span>
+                        <Stars value={row.stars} size={13} />
                       )}
                     </td>
-                    <td className="max-w-md px-4 py-3 text-cocoa-700">
-                      {row.comment}
+                    <td className="whitespace-nowrap px-4 py-3 text-xs text-cocoa-400">
+                      {formatDateTime(row.createdAt)}
                     </td>
-                    <td className="px-4 py-3 text-xs font-semibold whitespace-nowrap text-cocoa-400">
-                      {formatTimestamp(row.createdAt)}
+                    <td className="max-w-md px-4 py-3 text-cocoa-700">
+                      <span
+                        className={row.hidden ? "line-through opacity-60" : ""}
+                      >
+                        {row.comment}
+                      </span>
+                      <div className="mt-1 flex items-center gap-2">
+                        {row.hidden && (
+                          <span className="chip bg-danger-soft text-danger">
+                            Hidden from public
+                          </span>
+                        )}
+                        <form action={setFeedbackVisibility}>
+                          <input
+                            type="hidden"
+                            name="feedback_id"
+                            value={row.id}
+                          />
+                          <input
+                            type="hidden"
+                            name="hidden"
+                            value={row.hidden ? "0" : "1"}
+                          />
+                          <button
+                            type="submit"
+                            className="text-[11px] font-bold text-brand-700 underline-offset-2 hover:underline"
+                          >
+                            {row.hidden ? "Show again" : "Hide"}
+                          </button>
+                        </form>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -172,43 +314,51 @@ export default async function AdminFeedbackPage({
             </table>
           </div>
 
-          <ul className="space-y-3 md:hidden">
+          <ul className="mt-5 space-y-3 md:hidden">
             {rows.map((row) => (
-              <li
-                key={row.id}
-                className="rounded-3xl bg-white p-4 shadow-[var(--shadow-card)] ring-1 ring-cream-200"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-extrabold text-cocoa-900">
-                      {row.studentName}
-                    </p>
-                    <p className="text-xs font-semibold text-cocoa-400">
-                      {MEAL_META[row.mealType].label} ·{" "}
-                      {formatMenuDate(row.menuDate)}
-                    </p>
-                  </div>
-                  {row.stars === null ? null : (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-50 px-2 py-1 text-xs font-extrabold text-brand-700">
-                      <StarIcon className="size-3.5 text-star" />
-                      {row.stars}
+              <li key={row.id} className="card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-extrabold">
+                    {row.studentName}
+                  </span>
+                  <Stars value={row.stars} size={13} />
+                </div>
+                <p className="mt-1 flex flex-wrap gap-x-2 text-[11px] font-semibold uppercase tracking-wide text-cocoa-400">
+                  <span>{row.mealType ? MEAL_LABEL[row.mealType] : "Meal"}</span>
+                  <span>{row.menuDate ? formatDate(row.menuDate) : "—"}</span>
+                  <span>{formatDateTime(row.createdAt)}</span>
+                </p>
+                <p
+                  className={`mt-2 text-sm text-cocoa-700 ${
+                    row.hidden ? "line-through opacity-60" : ""
+                  }`}
+                >
+                  {row.comment}
+                </p>
+                <div className="mt-1.5 flex items-center gap-2">
+                  {row.hidden && (
+                    <span className="chip bg-danger-soft text-danger">
+                      Hidden from public
                     </span>
                   )}
+                  <form action={setFeedbackVisibility}>
+                    <input type="hidden" name="feedback_id" value={row.id} />
+                    <input
+                      type="hidden"
+                      name="hidden"
+                      value={row.hidden ? "0" : "1"}
+                    />
+                    <button
+                      type="submit"
+                      className="text-[11px] font-bold text-brand-700 underline-offset-2 hover:underline"
+                    >
+                      {row.hidden ? "Show again" : "Hide"}
+                    </button>
+                  </form>
                 </div>
-                <p className="mt-2 text-sm text-cocoa-700">{row.comment}</p>
-                <p className="mt-2 text-[11px] font-semibold text-cocoa-400">
-                  {row.messName} · {formatTimestamp(row.createdAt)}
-                </p>
               </li>
             ))}
           </ul>
-
-          {truncated ? (
-            <p className="text-center text-xs font-semibold text-cocoa-400">
-              Showing the most recent 400 comments — narrow the date range to see
-              older ones.
-            </p>
-          ) : null}
         </>
       )}
     </div>

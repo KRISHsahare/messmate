@@ -1,113 +1,154 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-
-import {
-  ArrowRightIcon,
-  BowlIcon,
-  CompassIcon,
-  FlagIcon,
-} from "@/components/icons";
-import { DateSwitcher } from "@/components/menu/date-switcher";
+import { Icon } from "@/components/icons";
 import { MealCard } from "@/components/menu/meal-card";
-import { buttonStyles } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PageHeading } from "@/components/ui/page-heading";
-import { getDayMenu } from "@/lib/data/menus";
-import { dayOffsetLabel, parseDayOffset } from "@/lib/meals";
+import { Stars } from "@/components/ui/stars";
+import { requireStudent } from "@/lib/auth";
+import {
+  addDays,
+  formatDate,
+  isValidISODate,
+  relativeDateLabel,
+  todayISO,
+} from "@/lib/meals";
+import { mealViews, messById, myCommentFor, statsForMess } from "@/lib/queries";
 
-export const metadata = { title: "Menu" };
+export const metadata: Metadata = { title: "Today's menu" };
 
-export default async function MenuPage({ searchParams }: PageProps<"/menu">) {
+export default async function MenuPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ date?: string }>;
+}) {
+  const user = await requireStudent();
   const params = await searchParams;
-  const offset = parseDayOffset(params.d);
-  const result = await getDayMenu(offset);
-  const href = offset === 0 ? "/menu" : `/menu?d=${offset}`;
+  const today = todayISO();
+  const date =
+    typeof params.date === "string" && isValidISODate(params.date)
+      ? params.date
+      : today;
 
-  if (result.status === "error") {
-    return (
-      <div className="space-y-6">
-        <PageHeading eyebrow="Menu" title="Today's mess menu" />
-        <EmptyState
-          icon={<BowlIcon className="size-6" />}
-          title="We couldn't load the menu"
-          description={result.message}
-          action={
-            <Link href={href} className={buttonStyles({ variant: "secondary" })}>
-              Try again
-            </Link>
-          }
-        />
-      </div>
-    );
-  }
+  const mess = messById(user.mess_id);
+  const meals = mealViews(user.mess_id, date, user.id);
+  const stats = statsForMess(user.mess_id);
 
-  if (result.status === "no-mess") {
-    return (
-      <div className="space-y-6">
-        <PageHeading eyebrow="Menu" title="Today's mess menu" />
-        <EmptyState
-          icon={<BowlIcon className="size-6" />}
-          title="Your mess isn't linked yet"
-          description="Your profile has no mess assigned, so there's no menu to show. Ask your mess secretary to link your account."
-        />
-      </div>
-    );
-  }
-
-  const { day } = result;
-  const publishedMeals = day.meals.filter((meal) => meal.menuId !== null);
+  const days = [-1, 0, 1].map((offset) => {
+    const value = addDays(today, offset);
+    return {
+      value,
+      label: relativeDateLabel(value, today),
+      short: formatDate(value),
+      active: value === date,
+    };
+  });
 
   return (
-    <div className="space-y-5">
-      <PageHeading
-        eyebrow={dayOffsetLabel(offset)}
-        title="Mess menu"
-        description={
-          day.messName
-            ? `${day.messName} — tap a star to rate, or leave the kitchen a note.`
-            : "Tap a star to rate each meal, or leave the kitchen a note."
-        }
-      />
+    <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-600">
+            {mess?.location ?? "Your campus"}
+          </p>
+          <h1 className="mt-1.5 font-display text-3xl font-extrabold sm:text-4xl">
+            {mess?.name ?? "Your mess"}
+          </h1>
+          <p className="mt-1.5 max-w-xl text-sm text-cocoa-500">
+            {relativeDateLabel(date, today)} · {formatDate(date)}. Rate the meal
+            you just ate and tell the kitchen what to fix.
+          </p>
+        </div>
 
-      <DateSwitcher active={offset} date={day.date} />
+        <div className="flex items-center gap-3 rounded-2xl bg-cream-50 px-4 py-3 shadow-card">
+          <span className="grid size-10 place-items-center rounded-xl bg-brand-100 text-brand-700">
+            <Icon name="chart" size={19} />
+          </span>
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-cocoa-400">
+              Mess average
+            </p>
+            <p className="flex items-center gap-2 text-sm font-extrabold">
+              <Stars value={stats.averageStars} size={14} />
+              {stats.averageStars === null
+                ? "No ratings"
+                : stats.averageStars.toFixed(1)}
+              <span className="font-normal text-cocoa-400">
+                ({stats.ratingCount})
+              </span>
+            </p>
+          </div>
+        </div>
+      </div>
 
-      {publishedMeals.length === 0 ? (
-        <EmptyState
-          icon={<FlagIcon className="size-6" />}
-          title="No menu published for this day"
-          description="Menus are usually published the evening before. If a meal was expected and missing, let the admin know."
-          action={
-            <Link href="/report" className={buttonStyles({ variant: "secondary" })}>
-              Report a problem
-            </Link>
-          }
-        />
+      <nav
+        className="mt-6 inline-flex rounded-full bg-cream-200/70 p-1"
+        aria-label="Choose a date"
+      >
+        {days.map((day) => (
+          <Link
+            key={day.value}
+            href={`/menu?date=${day.value}`}
+            aria-current={day.active ? "page" : undefined}
+            className={`flex h-11 items-center gap-2 rounded-full px-4 text-sm font-bold transition ${
+              day.active
+                ? "bg-cream-50 text-cocoa-900 shadow-card"
+                : "text-cocoa-500 hover:text-cocoa-900"
+            }`}
+          >
+            {day.label}
+            <span className="hidden text-xs font-semibold text-cocoa-400 sm:inline">
+              {day.short}
+            </span>
+          </Link>
+        ))}
+      </nav>
+
+      {meals.length === 0 ? (
+        <div className="mt-6">
+          <EmptyState
+            icon="menu"
+            title="Nothing on the board for this date"
+            description="The mess secretary has not published a menu for this day. Try another date or check back later."
+            action={
+              <Link href={`/menu?date=${today}`} className="btn btn-secondary">
+                Back to today
+              </Link>
+            }
+          />
+        </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {day.meals.map((meal) => (
-            <MealCard key={meal.mealType} meal={meal} />
+        <div className="mt-5 grid gap-4 lg:grid-cols-3">
+          {meals.map((meal) => (
+            <MealCard
+              key={meal.menuId}
+              meal={meal}
+              myComment={myCommentFor(meal.menuId, user.id)}
+              canRate={date <= today}
+            />
           ))}
         </div>
       )}
 
-      <Link
-        href="/messes"
-        className="flex items-center justify-between gap-3 rounded-3xl bg-white p-4 shadow-[var(--shadow-card)] ring-1 ring-cream-200 transition hover:bg-cream-50"
-      >
-        <span className="flex min-w-0 items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-600">
-            <CompassIcon className="size-5" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-sm font-extrabold text-cocoa-900">
-              Compare messes nearby
-            </span>
-            <span className="block text-xs font-semibold text-cocoa-500">
-              Prices, ratings and today&apos;s menu for every mess.
-            </span>
-          </span>
-        </span>
-        <ArrowRightIcon className="size-4 shrink-0 text-brand-500" />
-      </Link>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-cream-300 bg-cream-50 p-5">
+        <div>
+          <h2 className="font-display text-lg font-extrabold">
+            Something wrong with the service?
+          </h2>
+          <p className="mt-1 text-sm text-cocoa-500">
+            Hygiene, timing, staff behaviour — file a report and track its
+            status.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/report" className="btn btn-primary h-11 px-5 text-sm">
+            <Icon name="flag" size={16} />
+            Report a problem
+          </Link>
+          <Link href="/messes" className="btn btn-secondary h-11 px-5 text-sm">
+            Compare messes
+          </Link>
+        </div>
+      </div>
     </div>
   );
 }

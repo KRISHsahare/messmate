@@ -1,45 +1,40 @@
 import type { Metadata, Viewport } from "next";
-import { Baloo_2, Nunito } from "next/font/google";
-
 import { ToastProvider } from "@/components/ui/toast";
 import "./globals.css";
 
-const display = Baloo_2({
-  variable: "--font-baloo",
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
-  display: "swap",
-});
-
-const body = Nunito({
-  variable: "--font-nunito",
-  subsets: ["latin"],
-  display: "swap",
-});
-
 export const metadata: Metadata = {
   title: {
-    default: "MESS MATE — Daily mess menu, ratings & feedback",
+    default: "MESS MATE — know what's on the plate",
     template: "%s · MESS MATE",
   },
   description:
-    "See today's hostel mess menu, rate every meal, and send feedback straight to the mess administrator.",
-  applicationName: "MESS MATE",
+    "Daily mess menus, honest ratings and a direct line to the mess secretary — for hostel students and the people who run the kitchen.",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f97316",
+  themeColor: "#fff8ea",
   width: "device-width",
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      className={`${display.variable} ${body.variable} h-full antialiased`}
-    >
-      <body className="flex min-h-full flex-col bg-cream-100 text-cocoa-900">
+    <html lang="en" data-scroll-behavior="smooth">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link
+          rel="preconnect"
+          href="https://fonts.gstatic.com"
+          crossOrigin="anonymous"
+        />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@400;500;600;700;800&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="min-h-screen bg-cream-100 text-cocoa-900">
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

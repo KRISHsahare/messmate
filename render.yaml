@@ -1,0 +1,31 @@
+# Render Blueprint for the SQLite build.
+# Needs a paid instance type: Render's free plan does not support persistent
+# disks, and without one the database is erased on every deploy.
+services:
+  - type: web
+    name: messmate
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: singapore
+    # One instance only — SQLite allows a single writer. Do not enable
+    # autoscaling on this service.
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: messmate-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_FILE
+        value: /data/messmate.db
+      - key: BACKUP_DIR
+        value: /data/backups
+      - key: BACKUP_KEEP
+        value: "14"
+      - key: BACKUP_INTERVAL_HOURS
+        value: "24"
+      # Production starts with no accounts at all. Leave this at 0 and create
+      # the first admin with `npm run bootstrap -- --email you@hostel.edu`.
+      - key: SEED_DEMO_DATA
+        value: "0"

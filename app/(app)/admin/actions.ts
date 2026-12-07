@@ -1,173 +1,560 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-
-import { actionError, actionOk, type ActionResult } from "@/lib/action-result";
-import { getSession, profileOrDefaults } from "@/lib/auth";
-import { friendlyDbError } from "@/lib/db-errors";
-import { createClient } from "@/lib/supabase/server";
+import type { DatabaseSync } from "node:sqlite";
+import { hashPassword } from "@/lib/password";
+import { requireAdmin, revokeSessions } from "@/lib/auth";
+import { database, newId, recordAudit, transaction } from "@/lib/db";
+import { userByEmail } from "@/lib/queries";
 import {
-  isReportStatus,
-  validateMealType,
-  validateMenuDate,
-  validateMenuItems,
-  validatePrice,
+  addDays,
+  MEAL_LABEL,
+  MEAL_ORDER,
+  isValidISODate,
+  todayISO,
+} from "@/lib/meals";
+import {
+  isMealType,
+  isValidEmail,
+  LIMITS,
+  parseMenuItems,
+  REPORT_CATEGORY_LABEL,
+  REPORT_STATUS_LABEL,
 } from "@/lib/validation";
+import type { MealType, ReportStatus } from "@/lib/types";
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export type AdminState = { ok?: boolean; error?: string; message?: string } | null;
 
-/** Session + role check shared by every administrator action. */
-async function requireAdmin() {
-  const session = await getSession();
-  if (!session) {
-    return { ok: false as const, message: "Your session expired. Please log in again." };
-  }
-
-  const profile = profileOrDefaults(session);
-  if (profile.role !== "admin") {
-    return { ok: false as const, message: "Only the mess administrator can do that." };
-  }
-
-  return { ok: true as const, session, profile };
-}
-
-function revalidateAdmin(feedsStudents: boolean) {
+function revalidateAdminSurfaces() {
   revalidatePath("/admin");
+  revalidatePath("/admin/access");
   revalidatePath("/admin/menu");
   revalidatePath("/admin/feedback");
   revalidatePath("/admin/reports");
-  if (feedsStudents) {
-    revalidatePath("/menu");
-    revalidatePath("/messes");
-  }
-}
-
-/** Creates or replaces one meal's menu for a date. */
-export async function saveMenu(input: {
-  date: string;
-  mealType: string;
-  items: string[];
-}): Promise<ActionResult> {
-  const date = validateMenuDate(input?.date);
-  if (!date.ok) return actionError(date.message);
-
-  const mealType = validateMealType(input?.mealType);
-  if (!mealType.ok) return actionError(mealType.message);
-
-  const items = validateMenuItems(input?.items);
-  if (!items.ok) return actionError(items.message);
-
-  const admin = await requireAdmin();
-  if (!admin.ok) return actionError(admin.message);
-
-  if (!admin.profile.mess_id) {
-    return actionError("Your profile isn't linked to a mess yet, so there is no menu to edit.");
-  }
-
-  const supabase = await createClient();
-  const { error } = await supabase.from("menus").upsert(
-    {
-      mess_id: admin.profile.mess_id,
-      date: date.value,
-      meal_type: mealType.value,
-      items: items.value,
-    },
-    { onConflict: "mess_id,date,meal_type" },
-  );
-
-  if (error) {
-    return actionError(friendlyDbError(error, "We couldn't save that menu. Please try again."));
-  }
-
-  revalidateAdmin(true);
-  return actionOk();
-}
-
-/** Removes a published meal so students see nothing for it that day. */
-export async function deleteMenu(input: {
-  date: string;
-  mealType: string;
-}): Promise<ActionResult> {
-  const date = validateMenuDate(input?.date);
-  if (!date.ok) return actionError(date.message);
-
-  const mealType = validateMealType(input?.mealType);
-  if (!mealType.ok) return actionError(mealType.message);
-
-  const admin = await requireAdmin();
-  if (!admin.ok) return actionError(admin.message);
-  if (!admin.profile.mess_id) return actionError("No mess is linked to your profile yet.");
-
-  const supabase = await createClient();
-  const { error } = await supabase
-    .from("menus")
-    .delete()
-    .eq("mess_id", admin.profile.mess_id)
-    .eq("date", date.value)
-    .eq("meal_type", mealType.value);
-
-  if (error) {
-    return actionError(friendlyDbError(error, "We couldn't delete that menu. Please try again."));
-  }
-
-  revalidateAdmin(true);
-  return actionOk();
-}
-
-/** Moves a report along its open → in progress → resolved lifecycle. */
-export async function updateReportStatus(input: {
-  reportId: string;
-  status: string;
-}): Promise<ActionResult> {
-  if (typeof input?.reportId !== "string" || !UUID_PATTERN.test(input.reportId)) {
-    return actionError("That report no longer exists. Refresh the page and try again.");
-  }
-  if (!isReportStatus(input?.status)) {
-    return actionError("Pick a valid status for this report.");
-  }
-
-  const admin = await requireAdmin();
-  if (!admin.ok) return actionError(admin.message);
-
-  const supabase = await createClient();
-  const { error } = await supabase
-    .from("reports")
-    .update({ status: input.status })
-    .eq("id", input.reportId);
-
-  if (error) {
-    return actionError(friendlyDbError(error, "We couldn't update that report. Please try again."));
-  }
-
-  revalidatePath("/admin/reports");
-  revalidatePath("/admin");
-  revalidatePath("/report");
-  return actionOk();
-}
-
-/** Updates the headline price shown on the public directory. */
-export async function updateMessPrice(input: {
-  price: number | string;
-}): Promise<ActionResult> {
-  const price = validatePrice(input?.price);
-  if (!price.ok) return actionError(price.message);
-
-  const admin = await requireAdmin();
-  if (!admin.ok) return actionError(admin.message);
-  if (!admin.profile.mess_id) return actionError("No mess is linked to your profile yet.");
-
-  const supabase = await createClient();
-  const { error } = await supabase
-    .from("messes")
-    .update({ price_per_meal: price.value })
-    .eq("id", admin.profile.mess_id);
-
-  if (error) {
-    return actionError(friendlyDbError(error, "We couldn't save that price. Please try again."));
-  }
-
-  revalidatePath("/admin/menu");
+  revalidatePath("/menu");
   revalidatePath("/messes");
-  return actionOk();
+  revalidatePath("/messes/[id]", "page");
+}
+
+function notify(
+  db: DatabaseSync,
+  userId: string,
+  title: string,
+  body: string,
+  href: string,
+): void {
+  db.prepare(
+    `INSERT INTO notifications (id, user_id, title, body, href, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(newId("note"), userId, title, body, href, new Date().toISOString());
+}
+
+type ExistingMenu = { id: string; deleted_at: string | null };
+
+export async function saveMenu(
+  _previous: AdminState,
+  formData: FormData,
+): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const date = String(formData.get("date") ?? "");
+  const mealType = String(formData.get("meal_type") ?? "");
+  const items = parseMenuItems(String(formData.get("items") ?? ""));
+
+  if (!isValidISODate(date)) {
+    return { error: "Pick a valid date for the menu." };
+  }
+
+  if (!isMealType(mealType)) {
+    return { error: "Choose breakfast, lunch or dinner." };
+  }
+
+  if (items.length === 0) {
+    return { error: "Add at least one dish — separate dishes with commas." };
+  }
+
+  transaction((db) => {
+    const existing = db
+      .prepare(
+        "SELECT id, deleted_at FROM menus WHERE mess_id = ? AND date = ? AND meal_type = ?",
+      )
+      .get(admin.mess_id, date, mealType) as ExistingMenu | undefined;
+
+    const now = new Date().toISOString();
+    const menuId =
+      existing?.id ?? `menu-${admin.mess_id}-${date}-${mealType}`;
+
+    if (existing) {
+      db.prepare(
+        "UPDATE menus SET deleted_at = NULL, updated_at = ? WHERE id = ?",
+      ).run(now, menuId);
+    } else {
+      db.prepare(
+        `INSERT INTO menus (id, mess_id, date, meal_type, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(menuId, admin.mess_id, date, mealType, now);
+    }
+
+    // Reuse the row of a dish that is still on the menu so its flags survive
+    // an edit; only genuinely new dishes get new rows.
+    const current = db
+      .prepare("SELECT id, name FROM menu_items WHERE menu_id = ? ORDER BY position")
+      .all(menuId) as { id: string; name: string }[];
+
+    const reusable = new Map<string, string[]>();
+    for (const item of current) {
+      const key = item.name.trim().toLowerCase();
+      reusable.set(key, [...(reusable.get(key) ?? []), item.id]);
+    }
+
+    const rename = db.prepare(
+      "UPDATE menu_items SET name = ?, position = ? WHERE id = ?",
+    );
+    const insert = db.prepare(
+      "INSERT INTO menu_items (id, menu_id, name, position) VALUES (?, ?, ?, ?)",
+    );
+    const kept = new Set<string>();
+
+    items.forEach((name, index) => {
+      const match = reusable.get(name.toLowerCase())?.shift();
+      if (match) {
+        kept.add(match);
+        rename.run(name, index, match);
+      } else {
+        insert.run(newId("item"), menuId, name, index);
+      }
+    });
+
+    const remove = db.prepare("DELETE FROM menu_items WHERE id = ?");
+    for (const item of current) {
+      if (!kept.has(item.id)) remove.run(item.id);
+    }
+
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: existing ? "menu.update" : "menu.publish",
+      summary: `${existing ? "Updated" : "Published"} ${
+        MEAL_LABEL[mealType as MealType]
+      } for ${date}`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+  return { ok: true, message: `Saved ${mealType} for ${date}.` };
+}
+
+/**
+ * Hiding a meal keeps its ratings and comments. A typo in the menu board is a
+ * one-minute mistake; permanently destroying a day of feedback is not a
+ * reasonable consequence of it.
+ */
+export async function deleteMenu(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const menuId = String(formData.get("menu_id") ?? "");
+
+  transaction((db) => {
+    const menu = db
+      .prepare(
+        "SELECT id, date, meal_type, deleted_at FROM menus WHERE id = ? AND mess_id = ?",
+      )
+      .get(menuId, admin.mess_id) as
+      | { id: string; date: string; meal_type: MealType; deleted_at: string | null }
+      | undefined;
+
+    if (!menu || menu.deleted_at) return;
+
+    db.prepare("UPDATE menus SET deleted_at = ? WHERE id = ?").run(
+      new Date().toISOString(),
+      menuId,
+    );
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "menu.hide",
+      summary: `Hid ${MEAL_LABEL[menu.meal_type]} for ${menu.date} (ratings kept)`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+}
+
+export async function restoreMenu(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const menuId = String(formData.get("menu_id") ?? "");
+
+  transaction((db) => {
+    const menu = db
+      .prepare(
+        "SELECT id, date, meal_type FROM menus WHERE id = ? AND mess_id = ? AND deleted_at IS NOT NULL",
+      )
+      .get(menuId, admin.mess_id) as
+      | { id: string; date: string; meal_type: MealType }
+      | undefined;
+
+    if (!menu) return;
+
+    db.prepare(
+      "UPDATE menus SET deleted_at = NULL, updated_at = ? WHERE id = ?",
+    ).run(new Date().toISOString(), menuId);
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "menu.restore",
+      summary: `Restored ${MEAL_LABEL[menu.meal_type]} for ${menu.date}`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+}
+
+/**
+ * "Same as last week" — the thing every secretary does by hand. It only creates
+ * meals that are not published at all: a planned meal is never overwritten and a
+ * meal the admin deliberately hid is never resurrected behind their back.
+ */
+export async function copyWeek(
+  _previous: AdminState,
+  formData: FormData,
+): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const weekStart = String(formData.get("week_start") ?? "");
+
+  if (!isValidISODate(weekStart)) {
+    return { error: "Pick a valid week to copy into." };
+  }
+
+  const today = todayISO();
+
+  const copied = transaction((db) => {
+    const now = new Date().toISOString();
+    const findMenu = db.prepare(
+      "SELECT id FROM menus WHERE mess_id = ? AND date = ? AND meal_type = ?",
+    );
+    const sourceItems = db.prepare(
+      "SELECT name FROM menu_items WHERE menu_id = ? ORDER BY position",
+    );
+    const insertMenu = db.prepare(
+      `INSERT INTO menus (id, mess_id, date, meal_type, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    const insertItem = db.prepare(
+      "INSERT INTO menu_items (id, menu_id, name, position) VALUES (?, ?, ?, ?)",
+    );
+
+    let count = 0;
+
+    for (let offset = 0; offset < 7; offset += 1) {
+      const targetDate = addDays(weekStart, offset);
+      // Never back-fill history, even if an old or forged week is submitted.
+      if (targetDate < today) continue;
+      const sourceDate = addDays(targetDate, -7);
+
+      for (const mealType of MEAL_ORDER) {
+        const target = findMenu.get(admin.mess_id, targetDate, mealType);
+        if (target) continue;
+
+        const source = findMenu.get(admin.mess_id, sourceDate, mealType) as
+          | { id: string }
+          | undefined;
+        if (!source) continue;
+
+        const dishes = sourceItems.all(source.id) as { name: string }[];
+        if (dishes.length === 0) continue;
+
+        const menuId = `menu-${admin.mess_id}-${targetDate}-${mealType}`;
+        insertMenu.run(menuId, admin.mess_id, targetDate, mealType, now);
+        dishes.forEach((dish, index) => {
+          insertItem.run(`${menuId}-copy-${index}`, menuId, dish.name, index);
+        });
+        count += 1;
+      }
+    }
+
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "menu.copy",
+      summary: `Copied ${count} meal${count === 1 ? "" : "s"} from the week before ${weekStart}`,
+    });
+
+    return count;
+  });
+
+  revalidateAdminSurfaces();
+
+  if (copied === 0) {
+    return {
+      error:
+        "Nothing to copy — last week was empty, or every meal is already on the board.",
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Copied ${copied} meal${copied === 1 ? "" : "s"} from last week.`,
+  };
+}
+
+export async function updateReportStatus(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const reportId = String(formData.get("report_id") ?? "");
+  const status = String(formData.get("status") ?? "");
+
+  if (!(status in REPORT_STATUS_LABEL)) return;
+
+  transaction((db) => {
+    const report = db
+      .prepare(
+        "SELECT id, user_id, category, status FROM reports WHERE id = ? AND mess_id = ?",
+      )
+      .get(reportId, admin.mess_id) as
+      | { id: string; user_id: string; category: keyof typeof REPORT_CATEGORY_LABEL; status: ReportStatus }
+      | undefined;
+
+    if (!report || report.status === status) return;
+
+    db.prepare("UPDATE reports SET status = ?, updated_at = ? WHERE id = ?").run(
+      status,
+      new Date().toISOString(),
+      reportId,
+    );
+
+    if (status !== "resolved") {
+      notify(
+        db,
+        report.user_id,
+        "Your report was updated",
+        `Your ${REPORT_CATEGORY_LABEL[report.category].toLowerCase()} report is now ${REPORT_STATUS_LABEL[
+          status as ReportStatus
+        ].toLowerCase()}.`,
+        "/my-reports",
+      );
+    } else {
+      notify(
+        db,
+        report.user_id,
+        "Report resolved",
+        `Your ${REPORT_CATEGORY_LABEL[report.category].toLowerCase()} report was marked resolved. Thanks for flagging it.`,
+        "/my-reports",
+      );
+    }
+
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "report.status",
+      summary: `Marked a ${REPORT_CATEGORY_LABEL[report.category].toLowerCase()} report as ${
+        REPORT_STATUS_LABEL[status as ReportStatus]
+      }`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+  revalidatePath("/my-reports");
+  revalidatePath("/notifications");
+}
+
+/** Hide a comment from the public pages without deleting the student's words. */
+export async function setFeedbackVisibility(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const feedbackId = String(formData.get("feedback_id") ?? "");
+  const hidden = String(formData.get("hidden") ?? "") === "1";
+
+  transaction((db) => {
+    const row = db
+      .prepare(
+        `SELECT f.id AS id, f.comment AS comment, m.mess_id AS mess_id
+         FROM feedback f JOIN menus m ON m.id = f.menu_id
+         WHERE f.id = ? AND m.mess_id = ?`,
+      )
+      .get(feedbackId, admin.mess_id) as
+      | { id: string; comment: string; mess_id: string }
+      | undefined;
+
+    if (!row) return;
+
+    db.prepare("UPDATE feedback SET hidden = ? WHERE id = ?").run(
+      hidden ? 1 : 0,
+      feedbackId,
+    );
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: hidden ? "feedback.hide" : "feedback.unhide",
+      summary: `${hidden ? "Hid" : "Restored"} a comment: “${row.comment.slice(0, 60)}${
+        row.comment.length > 60 ? "…" : ""
+      }”`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+  revalidatePath("/my-feedback");
+}
+
+export async function saveMessPrice(
+  _previous: AdminState,
+  formData: FormData,
+): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const raw = String(formData.get("price") ?? "").trim();
+  const price = Number(raw);
+
+  if (!Number.isFinite(price) || price <= 0 || price > 5000) {
+    return { error: "Enter a price per meal between ₹1 and ₹5,000." };
+  }
+
+  const rounded = Math.round(price * 100) / 100;
+
+  transaction((db) => {
+    const before = db
+      .prepare("SELECT price_per_meal FROM messes WHERE id = ?")
+      .get(admin.mess_id) as { price_per_meal: number } | undefined;
+
+    db.prepare("UPDATE messes SET price_per_meal = ? WHERE id = ?").run(
+      rounded,
+      admin.mess_id,
+    );
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "price.update",
+      summary: `Price per meal ₹${before?.price_per_meal ?? "?"} → ₹${rounded}`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+  return { ok: true, message: "Price per meal updated." };
+}
+
+/** A secretary resets a locked-out student's password; every session dies. */
+export async function resetStudentPassword(
+  _previous: AdminState,
+  formData: FormData,
+): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const userId = String(formData.get("user_id") ?? "");
+  const password = String(formData.get("password") ?? "");
+
+  if (password.length < LIMITS.password) {
+    return {
+      error: `Use at least ${LIMITS.password} characters for the new password.`,
+    };
+  }
+
+  const student = database()
+    .prepare("SELECT id, name FROM users WHERE id = ? AND mess_id = ? AND role = 'student'")
+    .get(userId, admin.mess_id) as { id: string; name: string } | undefined;
+
+  if (!student) {
+    return { error: "Pick a student from your mess." };
+  }
+
+  transaction((db) => {
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+      hashPassword(password),
+      student.id,
+    );
+    db.prepare("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").run(
+      student.id,
+    );
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "user.password",
+      summary: `Reset the password for ${student.name}`,
+    });
+  });
+
+  revokeSessions(student.id);
+  revalidatePath("/admin");
+
+  return {
+    ok: true,
+    message: `Password reset for ${student.name}. They need to sign in again.`,
+  };
+}
+
+/** Give a locked-out account its next attempt back. */
+export async function unlockAccount(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const userId = String(formData.get("user_id") ?? "");
+
+  transaction((db) => {
+    const account = db
+      .prepare("SELECT id, name, email FROM users WHERE id = ? AND mess_id = ?")
+      .get(userId, admin.mess_id) as
+      | { id: string; name: string; email: string }
+      | undefined;
+
+    if (!account) return;
+
+    // The counter is keyed by lower-cased email, like the sign-in check.
+    db.prepare("DELETE FROM login_failures WHERE email = ?").run(
+      account.email.trim().toLowerCase(),
+    );
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "user.unlock",
+      summary: `Cleared the sign-in lockout for ${account.name}`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+}
+
+/** A secretary can hand a student access instead of waiting for them to sign up. */
+export async function createStudentAccount(
+  _previous: AdminState,
+  formData: FormData,
+): Promise<AdminState> {
+  const admin = await requireAdmin();
+  const name = String(formData.get("name") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim();
+  const password = String(formData.get("password") ?? "");
+
+  if (name.length < 2) {
+    return { error: "Enter the student's name." };
+  }
+
+  if (!isValidEmail(email)) {
+    return { error: "Enter a valid email address." };
+  }
+
+  if (password.length < LIMITS.password) {
+    return { error: `Use at least ${LIMITS.password} characters.` };
+  }
+
+  if (userByEmail(email)) {
+    return { error: "An account with this email already exists — use a reset instead." };
+  }
+
+  const id = newId("user");
+
+  transaction((db) => {
+    db.prepare(
+      `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
+       VALUES (?, ?, ?, 'student', ?, ?, ?)`,
+    ).run(
+      id,
+      email,
+      name,
+      admin.mess_id,
+      hashPassword(password),
+      new Date().toISOString(),
+    );
+
+    recordAudit(db, {
+      actorId: admin.id,
+      actorName: admin.name,
+      action: "user.create",
+      summary: `Added ${name} as a student`,
+    });
+  });
+
+  revalidateAdminSurfaces();
+  return {
+    ok: true,
+    message: `Access created for ${name}. Share the password with them directly.`,
+  };
 }

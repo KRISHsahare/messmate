@@ -1,25 +1,25 @@
 import type { ReactNode } from "react";
+import { Icon, type IconName } from "@/components/icons";
 
-type EmptyStateProps = {
-  icon?: ReactNode;
+export function EmptyState({
+  icon = "sparkles",
+  title,
+  description,
+  action,
+}: {
+  icon?: IconName;
   title: string;
   description: string;
   action?: ReactNode;
-};
-
-export function EmptyState({ icon, title, description, action }: EmptyStateProps) {
+}) {
   return (
-    <section className="rounded-3xl border border-dashed border-cream-300 bg-white/70 px-5 py-10 text-center">
-      {icon ? (
-        <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-brand-50 text-brand-600">
-          {icon}
-        </span>
-      ) : null}
-      <h2 className="mt-4 text-lg font-extrabold text-cocoa-900">{title}</h2>
-      <p className="mx-auto mt-1.5 max-w-sm text-sm leading-relaxed font-medium text-cocoa-500">
-        {description}
-      </p>
-      {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
-    </section>
+    <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-cream-300 bg-cream-50/70 px-6 py-10 text-center">
+      <span className="grid size-12 place-items-center rounded-2xl bg-brand-50 text-brand-600">
+        <Icon name={icon} size={22} />
+      </span>
+      <h3 className="text-lg font-bold text-cocoa-900">{title}</h3>
+      <p className="max-w-md text-sm text-cocoa-500">{description}</p>
+      {action}
+    </div>
   );
 }

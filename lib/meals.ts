@@ -1,84 +1,109 @@
-import type { MealType } from "@/lib/database.types";
+import type { MealType } from "./types";
 
-/**
- * Meal presentation helpers. Menus are stored per calendar day in India, so all
- * date maths happens in Asia/Kolkata rather than the visitor's timezone.
- */
 export const MEAL_ORDER: MealType[] = ["breakfast", "lunch", "dinner"];
 
-export const MEAL_META: Record<
-  MealType,
-  { label: string; emoji: string; window: string }
-> = {
-  breakfast: { label: "Breakfast", emoji: "🥣", window: "7:30 – 9:30 am" },
-  lunch: { label: "Lunch", emoji: "🍛", window: "12:30 – 2:30 pm" },
-  dinner: { label: "Dinner", emoji: "🌙", window: "7:30 – 9:30 pm" },
+export const MEAL_LABEL: Record<MealType, string> = {
+  breakfast: "Breakfast",
+  lunch: "Lunch",
+  dinner: "Dinner",
 };
 
-/** Days the menu page can show. Anything else falls back to today. */
-export const DAY_OFFSETS = [-1, 0, 1] as const;
-export type DayOffset = (typeof DAY_OFFSETS)[number];
+const MEAL_HOUR: Record<MealType, number> = {
+  breakfast: 8,
+  lunch: 13,
+  dinner: 20,
+};
 
-/** Window behind today that `npm run seed` publishes menus and ratings for. */
-export const TREND_DAYS = 30;
+export const MEAL_SERVE_TIME: Record<MealType, string> = {
+  breakfast: "8:00 am",
+  lunch: "1:00 pm",
+  dinner: "8:00 pm",
+};
 
-const IST = "Asia/Kolkata";
-
-/** Today's date in India (YYYY-MM-DD), optionally shifted by whole days. */
-export function istDateISO(offsetDays = 0): string {
-  const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: IST,
+/** Today in India as YYYY-MM-DD, regardless of the server's timezone. */
+export function todayISO(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+}
 
-  if (!offsetDays) return today;
-
-  const [year, month, day] = today.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day + offsetDays))
+export function addDays(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days))
     .toISOString()
     .slice(0, 10);
 }
 
-/** "Mon, 3 Nov" for a YYYY-MM-DD menu date. */
-export function formatMenuDate(iso: string): string {
+export function isoDate(offset = 0): string {
+  return addDays(todayISO(), offset);
+}
+
+/** A back-dated timestamp for a meal, never in the future. */
+export function mealTimestamp(
+  menuDate: string,
+  mealType: MealType,
+  minutesAgo = 0,
+): string {
+  const [year, month, day] = menuDate.split("-").map(Number);
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const servedAt =
+    Date.UTC(year, month - 1, day, MEAL_HOUR[mealType], 0, 0) - istOffsetMs;
+  const latestSafe = Date.now() - (5 + minutesAgo) * 60 * 1000;
+
+  return new Date(Math.min(servedAt, latestSafe)).toISOString();
+}
+
+const DAY_FORMAT: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+};
+
+export function formatDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
   return new Intl.DateTimeFormat("en-IN", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
+    ...DAY_FORMAT,
     timeZone: "UTC",
-  }).format(new Date(`${iso}T12:00:00Z`));
+  }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-/** "Today", "Yesterday", "Tomorrow" — or the formatted date for anything else. */
-export function dayOffsetLabel(offset: number, iso?: string): string {
-  if (offset === 0) return "Today";
-  if (offset === -1) return "Yesterday";
-  if (offset === 1) return "Tomorrow";
-  return iso ? formatMenuDate(iso) : "Menu";
-}
-
-/** "3 Nov, 8:42 pm" in Indian time, used on feedback and report history. */
-export function formatTimestamp(iso: string): string {
+export function formatDateTime(isoTimestamp: string): string {
   return new Intl.DateTimeFormat("en-IN", {
     day: "numeric",
     month: "short",
     hour: "numeric",
     minute: "2-digit",
-    timeZone: IST,
-  }).format(new Date(iso));
+    timeZone: "Asia/Kolkata",
+  }).format(new Date(isoTimestamp));
 }
 
-/** Compact "4.3" style average; null when nobody has rated yet. */
-export function formatAverage(average: number | null): string | null {
-  if (average === null || Number.isNaN(average)) return null;
-  return average.toFixed(1);
+/** "Today", "Tomorrow", "Yesterday" or the formatted date. */
+export function relativeDateLabel(isoDate: string, today = todayISO()): string {
+  if (isoDate === today) return "Today";
+  if (isoDate === addDays(today, 1)) return "Tomorrow";
+  if (isoDate === addDays(today, -1)) return "Yesterday";
+  return formatDate(isoDate);
 }
 
-/** Reads ?d= from the URL and only allows yesterday / today / tomorrow. */
-export function parseDayOffset(value: string | string[] | undefined): DayOffset {
-  const raw = Array.isArray(value) ? value[0] : value;
-  const parsed = Number(raw);
-  return parsed === -1 || parsed === 1 ? parsed : 0;
+export function isValidISODate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
+export function rupees(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount)) {
+    return "Price not listed";
+  }
+  return `₹${new Intl.NumberFormat("en-IN", {
+    maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+  }).format(amount)}`;
 }

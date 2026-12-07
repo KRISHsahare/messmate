@@ -1,178 +1,204 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-
-import { CompassIcon, StarIcon } from "@/components/icons";
-import { buttonStyles } from "@/components/ui/button";
+import { Icon } from "@/components/icons";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PageHeading } from "@/components/ui/page-heading";
-import { getMessComparison } from "@/lib/data/discovery";
-import { MEAL_META, MEAL_ORDER } from "@/lib/meals";
-import { formatPrice } from "@/lib/pricing";
+import { Stars } from "@/components/ui/stars";
+import { MEAL_LABEL, rupees } from "@/lib/meals";
+import { messDirectory, type MessSummary } from "@/lib/queries";
 
-export const metadata = { title: "Compare messes" };
+export const metadata: Metadata = {
+  title: "Compare messes",
+  description: "Two or three messes compared on price, rating and today's menu.",
+};
 
-type SearchParams = Promise<{ ids?: string }>;
+function bestOf(
+  rows: MessSummary[],
+  score: (row: MessSummary) => number | null,
+  mode: "max" | "min",
+): string | null {
+  const scored = rows
+    .map((row) => ({ id: row.mess.id, value: score(row) }))
+    .filter((entry): entry is { id: string; value: number } => entry.value !== null);
 
-export default async function CompareMessesPage({
+  if (scored.length < 2) return null;
+
+  return scored.reduce((best, entry) => {
+    if (mode === "max") return entry.value > best.value ? entry : best;
+    return entry.value < best.value ? entry : best;
+  }).id;
+}
+
+export default async function ComparePage({
   searchParams,
 }: {
-  searchParams: SearchParams;
+  searchParams: Promise<{ ids?: string | string[] }>;
 }) {
   const params = await searchParams;
-  const ids = (params.ids ?? "")
-    .split(",")
-    .map((id) => id.trim())
+  const raw = Array.isArray(params.ids) ? params.ids.join(",") : (params.ids ?? "");
+  const ids = [...new Set(raw.split(",").map((id) => id.trim()))]
     .filter(Boolean)
     .slice(0, 3);
 
-  const messes = await getMessComparison(ids);
+  const directory = messDirectory();
+  const chosen = ids
+    .map((id) => directory.find((row) => row.mess.id === id))
+    .filter((row): row is MessSummary => Boolean(row));
 
-  return (
-    <div className="space-y-5">
-      <Link
-        href="/messes"
-        className="inline-flex text-xs font-extrabold text-brand-600 underline-offset-4 hover:underline"
-      >
-        ← Back to the directory
-      </Link>
-
-      <PageHeading
-        eyebrow="Compare"
-        title="Side by side"
-        description="Price per meal, crowd rating and today's full menu — no account needed."
-      />
-
-      {messes.length < 2 ? (
+  if (chosen.length < 2) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-16 sm:px-6">
         <EmptyState
-          icon={<CompassIcon className="size-6" />}
-          title="Pick at least two messes"
-          description="Choose two or three messes in the directory and press Compare to see them side by side."
+          icon="store"
+          title="Pick two or three messes to compare"
+          description="Head to the directory and tick the messes you want side by side on price, average rating and today's menu."
           action={
-            <Link href="/messes" className={buttonStyles()}>
-              Choose messes
+            <Link href="/messes" className="btn btn-primary">
+              Open the directory
             </Link>
           }
         />
-      ) : (
-        <div className="overflow-x-auto rounded-3xl bg-white shadow-[var(--shadow-card)] ring-1 ring-cream-200">
-          <table className="w-full min-w-[34rem] border-collapse text-left text-sm">
-            <caption className="sr-only">
-              Comparison of {messes.map((mess) => mess.name).join(", ")}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="w-32 px-4 py-4" />
-                {messes.map((mess) => (
-                  <th
-                    key={mess.id}
-                    scope="col"
-                    className="border-l border-cream-200 px-4 py-4 align-top"
-                  >
-                    <Link
-                      href={`/messes/${mess.id}`}
-                      className="font-display text-base font-extrabold text-cocoa-900 hover:underline"
-                    >
-                      {mess.name}
-                    </Link>
-                    {mess.location ? (
-                      <p className="mt-0.5 text-[11px] font-semibold text-cocoa-400">
-                        {mess.location}
-                      </p>
-                    ) : null}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-cream-200">
-              <tr>
-                <th
-                  scope="row"
-                  className="px-4 py-3 text-[11px] font-bold tracking-[0.08em] text-cocoa-400 uppercase"
-                >
-                  Price / meal
-                </th>
-                {messes.map((mess) => (
-                  <td
-                    key={mess.id}
-                    className="border-l border-cream-200 px-4 py-3 text-lg font-extrabold text-cocoa-900"
-                  >
-                    {formatPrice(mess.price_per_meal)}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <th
-                  scope="row"
-                  className="px-4 py-3 text-[11px] font-bold tracking-[0.08em] text-cocoa-400 uppercase"
-                >
-                  Rating
-                </th>
-                {messes.map((mess) => (
-                  <td
-                    key={mess.id}
-                    className="border-l border-cream-200 px-4 py-3"
-                  >
-                    <span className="inline-flex items-center gap-1 font-extrabold text-cocoa-900">
-                      <StarIcon className="size-4 text-star" />
-                      {mess.stats.averageStars === null
-                        ? "–"
-                        : mess.stats.averageStars.toFixed(1)}
-                    </span>
-                    <span className="ml-1 text-xs font-semibold text-cocoa-400">
-                      ({mess.stats.ratingCount})
-                    </span>
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <th
-                  scope="row"
-                  className="px-4 py-3 text-[11px] font-bold tracking-[0.08em] text-cocoa-400 uppercase"
-                >
-                  Reviews
-                </th>
-                {messes.map((mess) => (
-                  <td
-                    key={mess.id}
-                    className="border-l border-cream-200 px-4 py-3 font-semibold text-cocoa-700"
-                  >
-                    {mess.stats.commentCount}
-                  </td>
-                ))}
-              </tr>
-              {MEAL_ORDER.map((mealType) => (
-                <tr key={mealType}>
-                  <th
-                    scope="row"
-                    className="px-4 py-3 text-[11px] font-bold tracking-[0.08em] text-cocoa-400 uppercase"
-                  >
-                    {MEAL_META[mealType].label}
-                  </th>
-                  {messes.map((mess) => {
-                    const meal = mess.today.find(
-                      (entry) => entry.mealType === mealType,
-                    );
-                    return (
-                      <td
-                        key={mess.id}
-                        className="border-l border-cream-200 px-4 py-3 align-top text-xs text-cocoa-700"
-                      >
-                        {meal ? meal.items.join(", ") : (
-                          <span className="font-semibold text-cocoa-400">
-                            Not published
-                          </span>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      </div>
+    );
+  }
 
-      <p className="text-center text-xs font-semibold text-cocoa-400">
-        Prices and menus are maintained by each mess administrator.
+  const bestRating = bestOf(chosen, (row) => row.stats.averageStars, "max");
+  const bestPrice = bestOf(chosen, (row) => row.mess.price_per_meal, "min");
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-4 pb-20 pt-8 sm:px-6">
+      <Link
+        href="/messes"
+        className="inline-flex items-center gap-1.5 text-sm font-bold text-cocoa-500 hover:text-cocoa-900"
+      >
+        <Icon name="arrowLeft" size={16} />
+        Back to the directory
+      </Link>
+
+      <h1 className="mt-3 font-display text-3xl font-extrabold sm:text-4xl">
+        {chosen.map((row) => row.mess.name.split(" ")[0]).join(" vs ")}
+      </h1>
+      <p className="mt-1.5 text-sm text-cocoa-500">
+        Price, student rating and today&apos;s menu, side by side.
+      </p>
+
+      <div className="mt-6 overflow-x-auto">
+        <table className="w-full min-w-[42rem] border-separate border-spacing-0 text-left">
+          <caption className="sr-only">
+            Comparison of selected messes
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" className="w-40 pb-3 pr-4 align-bottom text-xs font-bold uppercase tracking-[0.14em] text-cocoa-400">
+                Compare
+              </th>
+              {chosen.map((row) => (
+                <th key={row.mess.id} scope="col" className="pb-3 pl-2 align-bottom">
+                  <div className="card p-4">
+                    <p className="font-display text-lg font-extrabold leading-tight">
+                      <Link
+                        href={`/messes/${row.mess.id}`}
+                        className="hover:text-brand-700"
+                      >
+                        {row.mess.name}
+                      </Link>
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1 text-xs text-cocoa-400">
+                      <Icon name="pin" size={12} />
+                      {row.mess.location}
+                    </p>
+                  </div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+
+          <tbody>
+            <tr>
+              <th scope="row" className="border-t border-cream-200 py-4 pr-4 text-sm font-bold text-cocoa-500">
+                Price / meal
+              </th>
+              {chosen.map((row) => (
+                <td key={row.mess.id} className="border-t border-cream-200 py-4 pl-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-2xl font-extrabold text-brand-700">
+                      {rupees(row.mess.price_per_meal)}
+                    </span>
+                    {bestPrice === row.mess.id && (
+                      <span className="chip bg-leaf-100 text-leaf-700">
+                        Cheapest
+                      </span>
+                    )}
+                  </div>
+                </td>
+              ))}
+            </tr>
+
+            <tr>
+              <th scope="row" className="border-t border-cream-200 py-4 pr-4 text-sm font-bold text-cocoa-500">
+                Average rating
+              </th>
+              {chosen.map((row) => (
+                <td key={row.mess.id} className="border-t border-cream-200 py-4 pl-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Stars value={row.stats.averageStars} showValue />
+                    <span className="text-xs text-cocoa-400">
+                      {row.stats.ratingCount} ratings
+                    </span>
+                    {bestRating === row.mess.id && (
+                      <span className="chip bg-leaf-100 text-leaf-700">
+                        Best rated
+                      </span>
+                    )}
+                  </div>
+                </td>
+              ))}
+            </tr>
+
+            <tr>
+              <th scope="row" className="border-t border-cream-200 py-4 pr-4 text-sm font-bold text-cocoa-500">
+                Comments
+              </th>
+              {chosen.map((row) => (
+                <td key={row.mess.id} className="border-t border-cream-200 py-4 pl-2 text-sm font-bold text-cocoa-700">
+                  {row.stats.commentCount}
+                </td>
+              ))}
+            </tr>
+
+            <tr>
+              <th scope="row" className="border-t border-cream-200 py-4 pr-4 text-sm font-bold text-cocoa-500">
+                Today&apos;s menu
+              </th>
+              {chosen.map((row) => (
+                <td key={row.mess.id} className="border-t border-cream-200 py-4 pl-2 align-top">
+                  {row.today.length === 0 ? (
+                    <span className="text-xs text-cocoa-400">
+                      Nothing published yet
+                    </span>
+                  ) : (
+                    <ul className="space-y-2">
+                      {row.today.map((meal) => (
+                        <li key={meal.mealType}>
+                          <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-cocoa-400">
+                            {MEAL_LABEL[meal.mealType]}
+                          </p>
+                          <p className="text-sm text-cocoa-700">
+                            {meal.items.join(" · ")}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p className="mt-6 text-xs text-cocoa-400">
+        Ratings are the weighted average of every student rating in the last 30
+        days.
       </p>
     </div>
   );

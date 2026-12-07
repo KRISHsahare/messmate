@@ -1,30 +1,25 @@
 import Link from "next/link";
-
-import { Logo } from "@/components/brand/logo";
-import { buttonStyles } from "@/components/ui/button";
+import { BowlMark } from "@/components/logo";
 
 export default function NotFound() {
   return (
-    <main className="bg-warm-wash grid min-h-dvh place-items-center px-4 py-12">
-      <div className="w-full max-w-md space-y-6 rounded-[2rem] bg-white p-8 text-center shadow-[var(--shadow-warm)] ring-1 ring-cream-200">
-        <div className="flex justify-center">
-          <Logo />
-        </div>
-        <div className="space-y-2">
-          <h1 className="text-2xl font-extrabold text-cocoa-900">
-            This plate is empty
-          </h1>
-          <p className="text-sm font-medium text-cocoa-500">
-            We couldn&apos;t find that page. The menu is still warm though.
-          </p>
-        </div>
-        <Link
-          href="/menu"
-          className={buttonStyles({ size: "lg", className: "w-full" })}
-        >
-          Back to menu
+    <div className="bg-warm-wash flex min-h-screen flex-col items-center justify-center px-4 text-center">
+      <BowlMark size={56} />
+      <h1 className="mt-6 font-display text-4xl font-extrabold">
+        This plate is empty
+      </h1>
+      <p className="mt-2 max-w-md text-cocoa-500">
+        The page you were looking for is not on today&apos;s menu. Try the mess
+        directory or head back to your dashboard.
+      </p>
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        <Link href="/" className="btn btn-primary">
+          Back home
+        </Link>
+        <Link href="/messes" className="btn btn-secondary">
+          Browse messes
         </Link>
       </div>
-    </main>
+    </div>
   );
 }

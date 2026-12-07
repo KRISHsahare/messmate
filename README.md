@@ -1,521 +1,252 @@
 # MESS MATE
 
-A web platform for hostel students to see the daily mess menu, rate meals, send feedback and
-report service problems — and for the mess administrator to read the consolidated feedback.
+A mess companion for hostel students and the people who run the kitchen: the daily
+menu, honest star ratings, written feedback and problem reports — plus an admin
+console that turns all of it into numbers.
 
-This repository contains **the full implementation**: admin console, multi-mess discovery, E2E tests,
-security checks, and deployment documentation. The seed data (4 messes, 10 students, 31 days) is
-already verified against the database.
-
-**Stack:** Next.js 16 (App Router) · React 19 · Tailwind CSS 4 · Supabase (Postgres + Auth)
-
----
-## What's included
-
-| Area | Status |
-| --- | --- |
-| Email/password signup, login, logout | ✅ |
-| Role-based redirects (`student → /menu`, `admin → /admin`) | ✅ |
-| Protected layout + navbar / mobile bottom nav + hamburger sheet | ✅ |
-| Postgres schema with RLS for all six tables | ✅ |
-| Seed: 4 messes, 10 students, 31 days × 3 meals | ✅ |
-| Design system: warm palette, 48px+ tap targets, skeletons, error toasts | ✅ |
-| Daily menu page (yesterday / today / tomorrow) with average ratings | ✅ |
-| Tap-to-rate 1–5 stars, one editable rating per meal, optimistic UI | ✅ |
-| Per-meal feedback (500 chars, live counter) + "My feedback" history | ✅ |
-| Problem reports with category, description and status tracking | ✅ |
-| Rate limiting on ratings, feedback and reports (server + DB trigger) | ✅ |
-| Admin console: 5 stat cards, Recharts line + bar charts, needs-attention list, menu manager, feedback table, reports inbox with status triage | ✅ |
-| Public multi-mess: directory, detail, compare (side-by-side 2–3) | ✅ |
-| E2E test suite (Playwright, production build): 19 tests, 19 passed | ✅ |
-| Security: 17/17 RLS checks pass (anon/student/admin boundaries) | ✅ |
-| Deployment docs for Vercel + hosted Supabase | ✅ |
+Built with **Next.js 16 (App Router)**, **React 19**, **Tailwind CSS 4** and
+**Recharts**. No external services or credentials are required: in development
+the demo dataset is generated locally on first run. A production database starts
+empty on purpose — see [Deploying](#deploying).
 
 ---
-## Folder structure
 
-```
-.
-├── app/
-│   ├── layout.tsx                 # fonts, metadata, toast provider
-│   ├── globals.css                # Tailwind 4 + warm design tokens
-│   ├── page.tsx                   # session-aware entry redirect
-│   ├── error.tsx                  # friendly error boundary
-│   ├── not-found.tsx              # branded 404
-│   ├── login/
-│   │   ├── page.tsx               # login screen (redirects if already signed in)
-│   │   └── actions.ts             # server action: signInWithPassword + role redirect
-│   ├── signup/
-│   │   ├── page.tsx               # student signup screen
-│   │   └── actions.ts             # server action: signUp (name → user metadata)
-│   ├── auth/callback/route.ts     # email-confirmation code exchange → role redirect
-│   ├── (app)/                     # protected route group (navbar + bottom nav shell)
-│   │   ├── layout.tsx             # auth guard + Navbar + BottomNav
-│   │   ├── menu/                  # daily menu, rating + feedback actions
-│   │   ├── my-feedback/           # student's comment history
-│   │   ├── report/                # report form + status list + action
-│   │   └── admin/                 # admin console
-│   │       ├── layout.tsx         # authoritative role guard (admin only)
-│   │       ├── page.tsx           # overview cards + charts + needs-attention
-│   │       ├── menu/page.tsx      # menu manager + directory price
-│   │       ├── feedback/page.tsx  # filterable, sortable comment table
-│   │       ├── reports/page.tsx   # reports inbox + status triage
-│   │       └── actions.ts         # saveMenu, deleteMenu, updateReportStatus, updateMessPrice
-│   └── (public)/                  # signed-out-readable route group
-│       ├── layout.tsx             # public shell (logo + log in / sign up)
-│       └── messes/                # directory, [id] detail, compare
-├── components/
-│   ├── admin/                     # AdminTabs, StatCard, Recharts charts,
-│   │                              # MenuEditor, ReportStatusControl, MessPriceForm
-│   ├── auth/                      # AuthShell, LoginForm, SignupForm
-│   ├── brand/logo.tsx             # steaming-bowl mark + wordmark
-│   ├── discovery/                 # MessDirectory (search + compare picker), RatingBreakdown
-│   ├── feedback/                  # feedback history list
-│   ├── icons.tsx                  # inline SVG icon set (no icon dependency)
-│   ├── layout/                    # Navbar, BottomNav, shared nav items
-│   ├── menu/                      # date switcher, meal card, optimistic stars,
-│   │                              # feedback box, average-star display
-│   ├── reports/                   # report form, report list, status badge
-│   └── ui/                        # Button, Field, Select, Textarea, SubmitButton,
-│                                  # Skeleton, EmptyState, ToastProvider/useToast
-├── lib/
-│   ├── auth.ts                    # getSession(), homeForRole(), profile fallback
-│   ├── data/                      # read layer: menus, feedback, reports,
-│   │                              # admin (overview/tables/editor), discovery (public)
-│   ├── validation.ts              # stars/text/category/date/price/menu-item rules + limits
-│   ├── rate-limit.ts              # per-user submission limits (mirrors DB trigger)
-│   ├── db-errors.ts               # friendly Postgres error messages
-│   ├── meals.ts                   # meal metadata, IST dates, TREND_DAYS, formatting
-│   ├── pricing.ts                 # ₹ formatting + monthly estimate
-│   ├── database.types.ts          # typed schema for Supabase client
-│   ├── actions/auth.ts            # logout server action
-│   └── supabase/
-│       ├── client.ts              # browser client
-│       ├── server.ts              # server client (cookies)
-│       ├── anon.ts                # session-less client for the public directory
-│       ├── proxy.ts               # session refresh + route protection
-│       └── env.ts                 # env validation with a helpful error
-├── tests/                         # Playwright specs: auth, menu, admin, layout,
-│                                  # performance, security + helpers.ts
-├── playwright.config.ts           # runs against `next start` on port 3400
-├── scripts/
-│   ├── seed.mjs                   # idempotent seed script (service-role key)
-│   ├── check-security.mjs         # 17 RLS checks over the public API (anon key only)
-│   └── screenshots.mjs            # regenerates docs/screenshots (logs in first)
-├── supabase/migrations/
-│   ├── 0001_messmate_init.sql     # tables, enums, triggers, helper fns, RLS
-│   ├── 0002_student_modules.sql   # rating summary RPC, rate limits, length checks
-│   └── 0003_admin_multimess.sql   # price column, public read, mask_student_name,
-│                                  # mess_directory_stats, mess_rating_breakdown,
-│                                  # mess_recent_reviews, default-mess trigger, indexes
-├── test-results/
-│   └── results.json               # last Playwright test run JSON
-├── docs/screenshots/              # 14 PNGs (1280× and 360× for 7 pages)
-└── package.json
-```
-
----
-## Environment variables
-
-Copy `.env.example` to `.env.local`:
-
-```bash
-cp .env.example .env.local
-```
-
-| Variable | Where it is used | Notes |
-| --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | browser + server clients, proxy | Supabase → Project Settings → API |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | browser + server clients, proxy | Public; RLS protects the data |
-| `SUPABASE_SERVICE_ROLE_KEY` | `scripts/seed.mjs` only | **Server-only.** Bypasses RLS. Never expose it to the app or the browser |
-
-Supabase also injects `SUPABASE_URL` etc. into Edge Functions — not used here.
-
----
-## Setup
-
-### 1. Create a Supabase project
-
-1. <https://supabase.com/dashboard> → **New project** (pick the region closest to you).
-2. **Project Settings → API** → copy the project URL, the `anon` key and the `service_role` key into `.env.local`.
-
-### 2. Apply the migrations
-
-Paste the three migration files into the **SQL Editor** and run them in order, or use the CLI:
-
-```bash
-npx supabase link --project-ref <your-project-ref>
-npx supabase db push
-```
-
-- `0001_messmate_init.sql` creates tables, enums, triggers, helper functions and RLS policies
-- `0002_student_modules.sql` adds RPCs, rate-limit triggers, character checks and indexes
-- `0003_admin_multimess.sql` adds `price_per_meal` to `messes`, public-read policies for
-  `messes`/`menus`, `mask_student_name`, `mess_directory_stats`, `mess_rating_breakdown`,
-  `mess_recent_reviews`, default-mess trigger, and supporting indexes
-
-Run **0001 first, then 0002, then 0003** (`db push` applies them in order if pasted by hand).
-
-### 3. Auth settings
-
-**Authentication → Sign In / Providers → Email**
-
-- Local development: turn **Confirm email** off so signup logs you straight in.
-- Production: keep it on, then set **Authentication → URL Configuration**:
-  - Site URL: `http://localhost:3000` (dev) / your deployed origin (prod)
-  - Redirect URLs: `http://localhost:3000/auth/callback`, `<prod-origin>/auth/callback`
-
-### 4. Seed
-
-```bash
-npm run seed
-```
-
-Idempotent — safe to re-run. It creates:
-
-- 4 messes: Sunrise Hostel Mess, Green Valley Hostel Mess, Shree Sai Chatralaya, Hilltop Boys Hostel Mess
-- 1 administrator + 10 students, all sharing one demo password
-
-The exact account emails and that password are listed at the top of `scripts/seed.mjs`
-(the `MESSES` array and the `PASSWORD` constant) rather than repeated here, because they
-are **local-demo credentials, not something to publish or reuse**.
-
-> **Never seed these into a hosted project you care about.** They are guessable, shared
-> across every account, and one of them is an admin. If you do seed a deployed database,
-> delete the users afterwards (Dashboard → Authentication → Users) or change every
-> password first.
-
-- 31 days of menus (breakfast, lunch, dinner) with weighted ratings, feedback and reports
-- `mess_directory_stats` and `mess_rating_breakdown` RPC summary rows
-
-### 5. Run
+## Run it
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
-npm run build        # production build
-npm run start        # serve the production build
-npm run lint         # eslint
-npm run check:security   # run the Node security verification script
-npm run seed          # idempotent re-seed
+npm run dev      # http://127.0.0.1:3000
 ```
+
+Other scripts: `npm run build`, `npm run start`, `npm run typecheck`, `npm test`,
+`npm run access` (the owner access console), `npm run bootstrap` (first admin for
+a new deployment) and `npm run backup` (on-demand SQLite backup).
 
 Requires Node 20.9+ (tested on Node 24).
 
-### Local Supabase instead of a hosted project
+### Demo accounts (development only)
 
-Docker Desktop + the Supabase CLI can run the whole backend locally:
+Seeded automatically by `npm run dev` and by the test suite. A production build
+seeds nothing, and never with the password below — see [Deploying](#deploying).
 
-```bash
-npx supabase start        # prints the API URL and local keys
-npx supabase db reset     # applies all three migrations to the local database
-npm run seed              # .env.local already points at 127.0.0.1:54321
-npx supabase stop         # when you are done
-```
-
-`.env.local` ships with the standard local keys; replace them with your hosted
-project's values before pointing the app at production.
-
----
-## Deploy on Vercel
-
-### 1. Hosted Supabase first
-
-The app talks to Supabase over its REST/Auth endpoints, so the database must
-exist before the deploy works. For a hosted project:
-
-```bash
-npx supabase login
-npx supabase link --project-ref <your-project-ref>
-npx supabase db push          # applies 0001 → 0002 → 0003
-```
-
-Then, in the Supabase Dashboard → **Authentication → URL Configuration**:
-
-- Site URL: `https://<your-app>.vercel.app`
-- Additional Redirect URLs: `https://<your-app>.vercel.app/auth/callback`
-
-Email confirmation can stay on in production; `app/auth/callback/route.ts`
-exchanges the code for a session and writes the cookies.
-
-### 2. Import the repo
-
-1. Push this folder to GitHub, then Vercel → **Add New → Project → Import**.
-2. Framework preset **Next.js** (detected automatically). Build command `npm run build`,
-   output directory `.next`, Node 20.9+ (tested on 24).
-3. Nothing else to configure — `proxy.ts` runs on the Edge runtime and reads only
-   the two public variables.
-
-### 3. Environment variables
-
-Vercel → **Project → Settings → Environment Variables**. Add all three to
-*Production* and *Preview*:
-
-| Variable | Value | Notes |
+| Role | Email | Password |
 | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | from Project Settings → API |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | the `anon` key | public by design; RLS is the guard |
-| `SUPABASE_SERVICE_ROLE_KEY` | — | **do not add it to Vercel.** Nothing at runtime needs it |
+| Student (Sunrise) | `aarav@messmate.test` | `Messmate@123` |
+| Admin (Sunrise) | `admin@messmate.test` | `Messmate@123` |
 
-The service-role key is only read by `scripts/seed.mjs`, which you run from your
-own machine with `--env-file-if-exists=.env.local`. Keeping it out of Vercel
-means a leaked build log cannot hand out an RLS-bypassing credential. If you
-must seed from CI, use a protected, masked secret on a job that is not the app
-runtime, never a project-wide environment variable.
+Every seeded student uses the same demo password. Other student logins:
+`diya@`, `kabir@` (Sunrise), `ishita@`, `rohan@`, `tara@` (Green Valley),
+`ananya@`, `vikram@`, `sara@` (Shree Sai), `neha@`, `farhan@`, `aditya@`
+(Hilltop) — all `@messmate.test`.
 
-Redeploy (or bump the commit) after changing variables so the build picks them up.
+---
 
-### 4. Seed the production database
+## What is in it
 
-`scripts/seed.mjs` reads `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`
-from the environment, so point `.env.local` at the hosted project and run the seed
-from your own machine:
+| Area | Detail |
+| --- | --- |
+| Landing page | Hero, live directory preview, student/admin split, how it works |
+| Auth | Email + password signup/login/logout, salted **scrypt** hashes, httpOnly session cookie, 8-attempt sign-in lockout, session revocation on password reset |
+| `/menu` | Yesterday / today / tomorrow, all three meals, average rating per meal, tap-to-rate stars, tap-a-dish flagging, per-meal comment box |
+| `/my-feedback` | Every comment the student has written, with meal, date and rating |
+| `/report` | Category + description report form, own report list with status, 3-per-hour rate limit |
+| `/notifications` | In-app updates when a report's status changes, with an unread badge in the header |
+| `/messes` | Public directory: price, average rating, today's menu preview, search, sort by rating/price/name, compare picker |
+| `/messes/[id]` | Today's live menu, price, per-meal rating breakdown with star distribution, recent (initial-only) reviews, upcoming days |
+| `/messes/compare` | Two or three messes side by side on price, rating, comments, today's menu |
+| `/admin` | Average rating today / this week / this month, feedback total, open reports, 30-day line chart per meal, breakfast-vs-lunch-vs-dinner bar chart, "needs attention" (< 2.5★) flags, most-flagged dishes, audit trail, student password reset |
+| `/admin/menu` | Add/edit/publish any date and meal type, hide a meal (ratings kept) and restore it, copy last week's menus into next week, set price per meal |
+| `/admin/feedback` | Full feedback table: meal, date, stars, student name and comment — date-range and meal filters, sortable columns, hide/show a comment, CSV export, card layout on phones |
+| `/admin/reports` | Inbox with status/category filters, open → in progress → resolved triage, and a banner grouping repeated reports of the same category on the same day |
+| `/admin/access` | Every account in the mess with its lockout state, one-click unlock, password reset, and an "add a student" form |
+
+Four seeded messes with distinct price and quality profiles:
+
+| Mess | Area | Price / meal | Rating profile |
+| --- | --- | --- | --- |
+| Shree Sai Chatralaya | Karve Nagar | ₹75 | ~4.4 |
+| Sunrise Hostel Mess | Warje | ₹62 | ~4.4 |
+| Green Valley Hostel Mess | Aundh | ₹48 | ~3.4 |
+| Hilltop Boys Hostel Mess | Baner | ₹40 | ~2.0 — trips the needs-attention flag |
+
+Thirty days of menus and ratings are seeded behind today, plus a week ahead.
+
+---
+
+## Tests
+
+End-to-end coverage with Playwright. The suite starts its own dev server on
+`127.0.0.1:3100` with a separate SQLite database (`data/test-messmate.db`,
+deleted before every run), so testing never touches the demo data you browse.
 
 ```bash
-npm run seed          # --env-file-if-exists=.env.local, no Vercel involvement
+npm test            # headless, one worker
+npx playwright test --ui
 ```
 
-Seeding is idempotent, but it writes the shared-password demo accounts described in
-**Setup → 4. Seed**. For a deployment that is not a throwaway demo, either skip the
-seed and create your own mess + users, or delete the seeded users immediately
-afterwards (Dashboard → Authentication → Users).
+| Case | What it proves |
+| --- | --- |
+| Valid student credentials | Redirected to `/menu` for their mess |
+| Valid admin credentials | Redirected to `/admin`, dashboard renders |
+| Invalid credentials | Error shown, still on `/login`, no session |
+| Today's menu | All three meals render with dishes and star controls |
+| Rating saved and linked to its meal | A new student's 4★ lands on lunch only, moves lunch's aggregate, survives a reload |
+| Feedback visible to admin | The student's comment appears in `/admin/feedback` under their name |
+| Report reaches admin | The report shows in `/admin/reports` and stays `resolved` after triage + reload |
+| Meal hidden and restored | A hidden meal leaves the student view and comes back with its ratings intact |
+| Next week filled from this week | "Copy last week" reports how many meals it filled |
+| Comment moderation | A hidden comment disappears from the public mess page but stays in the admin table |
+| Report notification | Resolving a report creates an in-app notification for the student who filed it |
+| Phone layout | At 390×844 all three meals and their rating controls are reachable |
+| Student blocked from `/admin` | `/admin` and `/admin/feedback` redirect them to `/menu` |
+| Signed-out visitor | `/menu` redirects to `/login` |
 
-### 5. Verify the deploy
+The config launches your installed Chrome (`channel: "chrome"`). On a machine
+without it, drop the channel or run `npx playwright install chromium`.
+
+### Getting back in
+
+`/admin/access` lists every account with its failed-attempt count and lets an
+admin unlock one, reset a password, or create an account for a student who never
+signed up. If the admin account itself is locked out or its password is lost,
+run this on the host machine:
 
 ```bash
-npm run check:security                                  # 17 RLS checks against the hosted project
-npx playwright test --headed --base-url https://<your-app>.vercel.app
+npm run access -- --list                              # who exists, who is locked
+npm run access -- --email you@hostel.edu --unlock     # clear the 8-attempt lock
+npm run access -- --email you@hostel.edu --password 'NewPass123'  # new password + sign out everywhere
 ```
 
-`check:security` uses the anon key only, so it proves row-level security from the
-outside. Then confirm:
-
-- `https://<app>/messes` renders signed out, with prices and today's menus
-- a student login lands on `/menu`, and `/admin` redirects them to `/menu`
-- the admin console shows charts, the feedback table and the reports inbox
-
-### Rollback / local parity
-
-`npx supabase db reset` re-applies all three migrations from scratch, so a
-preview deploy can always be pointed at a clean copy of the schema before
-shipping.
-
 ---
-## Student flow (under 30 seconds)
 
-1. **Log in** → lands on `/menu` for today.
-2. **Tap a star** on any meal — saved instantly, one rating per meal, editable.
-3. **Write feedback** (optional) — 500 character cap with a live counter.
-4. **Report** a service problem in two taps: pick a category, describe it, send.
+## How it is put together
 
-Every write is validated on the client *and* re-validated on the server, rate
-limited per user, and reflected immediately through `revalidatePath`.
-
----
-## Admin console
-
-The admin console lives at `/admin` and is split into tabbed pages, all guarded by a role check
-in `app/(app)/admin/layout.tsx` and re-checked in every server action.
-
-**/admin** — overview cards showing:
-- Today/week/month average ratings
-- Total feedback and open reports count
-- "Needs attention" list of recent meals averaging below 2.5 stars
-- Recharts: 30-day per-meal line chart + breakfast/lunch/dinner bar chart
-
-**/admin/menu** — menu manager: add, edit or delete any date + meal type in the mess you manage
-(the profile's `mess_id` decides which mess). Each day's menu section is labeled
-`{Breakfast|Lunch|Dinner}`; dishes are entered one per line. Publish/Update/Delete actions
-revalidate `/admin` and `/menu`, and the same page edits the directory price.
-
-**/admin/feedback** — student feedback table, filterable by date range (`from/to`), meal type,
-and sortable by `date`, `stars`, or `student`. Renders as a responsive table on laptops and as
-a card list on phones (under 360 px wide). Each row shows: student name, meal, date, star rating,
-and comment snippet.
-
-**/admin/reports** — reports inbox with category filter, status pills (open → in progress →
-resolved), and a status-change dropdown per report. Only the admin can triage reports; students
-cannot change status. Status changes revalidate `/admin/reports` and `/admin`.
-
----
-## Multi-mess discovery
-
-**/messes** — public directory showing all messes with name, location, average rating, today's
-menu preview, and `price_per_meal`. Sortable by rating, price, or name. Searchable.
-
-**/messes/[id]** — detail page with today's menu, price, rating breakdown (stars distribution),
-per-meal averages, and recent reviews shown as masked initials (e.g. "A. S.").
-
-**/messes/compare** — side-by-side comparison of up to 3 messes, showing rating average,
-price per meal, and today's menu for each.
-
----
-## Screenshots
-
-Captured from the production build at 1280 px (laptop) and 360 px (phone) with
-`npm run screenshots`, which signs in first so the protected pages show real data.
-
-| Page | Laptop | Phone |
-| --- | --- | --- |
-| Student menu (`/menu`) | ![menu](docs/screenshots/menu-1280.png) | ![menu phone](docs/screenshots/menu-360.png) |
-| Mess directory (`/messes`, signed out) | ![directory](docs/screenshots/messes-1280.png) | ![directory phone](docs/screenshots/messes-360.png) |
-| Mess detail (`/messes/[id]`) | ![detail](docs/screenshots/messes_detail-1280.png) | ![detail phone](docs/screenshots/messes_detail-360.png) |
-| Compare (`/messes/compare`) | ![compare](docs/screenshots/compare-1280.png) | ![compare phone](docs/screenshots/compare-360.png) |
-| Admin overview (`/admin`) | ![admin](docs/screenshots/admin_dashboard-1280.png) | ![admin phone](docs/screenshots/admin_dashboard-360.png) |
-| Admin feedback (`/admin/feedback`) | ![feedback](docs/screenshots/admin_feedback-1280.png) | ![feedback phone](docs/screenshots/admin_feedback-360.png) |
-| Reports inbox (`/admin/reports`) | ![reports](docs/screenshots/admin_reports-1280.png) | ![reports phone](docs/screenshots/admin_reports-360.png) |
-
----
-## E2E test results
-
-Last run: `npm run test:e2e` (production build, `next start`, Chromium) —
-**19 tests, 19 passed, 0 failed, 0 flaky** in 36 s. Full JSON: `test-results/results.json`.
-
-| # | Requirement covered | Test | Time | Result |
-| --- | --- | --- | --- | --- |
-| 1 | valid login | authentication: valid credentials land the student on today's menu | 1.3 s | ✅ Pass |
-| 2 | invalid login | authentication: invalid credentials are rejected and keep the session out | 0.4 s | ✅ Pass |
-| 3 | admin-only entry | authentication: the administrator lands on the admin console | 1.4 s | ✅ Pass |
-| 4 | menu loads for today | menu: today's menu loads all three meals with dishes | 1.3 s | ✅ Pass |
-| 5 | rating saved and linked to its meal | menu: a rating is saved against the meal it belongs to and survives reload | 1.8 s | ✅ Pass |
-| 6 | feedback visible to admin | admin: a student comment appears in the admin feedback table | 3.4 s | ✅ Pass |
-| 7 | report reaches the admin dashboard | admin: a report reaches the admin inbox and can be triaged | 3.8 s | ✅ Pass |
-| 8 | admin overview cards + charts + flags | admin: the dashboard shows overview cards, charts and weak meals | 2.4 s | ✅ Pass |
-| 9 | menu manager CRUD | admin: the menu manager publishes a meal students can see | 3.9 s | ✅ Pass |
-| 10 | phone layout | layout: the student screens fit without sideways scrolling (360 px) | 1.5 s | ✅ Pass |
-| 11 | phone layout (tables) | layout: the admin tables switch to cards and stay inside the viewport | 1.5 s | ✅ Pass |
-| 12 | phone layout (public) | layout: the public directory works signed out on a phone | 0.2 s | ✅ Pass |
-| 13 | laptop layout | layout: desktop navigation is visible and the bottom bar is not | 1.3 s | ✅ Pass |
-| 14 | page load < 2 s | performance: the public directory renders in under 2 seconds | 0.25 s | ✅ Pass |
-| 15 | page load < 2 s | performance: a mess detail page renders in under 2 seconds | 0.47 s | ✅ Pass |
-| 16 | page load < 2 s | performance: the student menu renders in under 2 seconds after login | 1.7 s | ✅ Pass |
-| 17 | students blocked from private data | security: anonymous visitors are bounced from every private route | 0.4 s | ✅ Pass |
-| 18 | students blocked from `/admin` | security: a student cannot open the admin console or its sub-pages | 2.0 s | ✅ Pass |
-| 19 | passwords never exposed | security: no page leaks a password or a server key | 1.9 s | ✅ Pass |
-
-The three performance tests assert a 2 000 ms wall-clock budget; the slowest
-measured page was the post-login student menu at 1.7 s.
-
-Re-run with:
-
-```bash
-npm run test:e2e        # next build && playwright test
-npm run test:e2e:only   # reuse the existing build
+```
+app/
+  page.tsx                    landing page
+  login/, signup/             auth screens + forms
+  actions/auth.ts             login / signup / logout server actions
+  (public)/messes/            directory, detail, compare (public)
+  (app)/                      session-guarded shell (header + mobile bottom nav)
+    menu/                     daily menu, rating + dish-flag + feedback actions
+    my-feedback/              student comment history
+    report/                   report form + own reports
+    notifications/            in-app updates + mark all read
+    admin/                    overview, menu manager, feedback (+ CSV export), reports
+components/                   UI, icons, charts, cards, forms
+lib/
+  db.ts                       SQLite connection, transactions, audit log
+  schema.sql                  the schema, shared with the operator scripts
+  demo.ts                     when demo data may seed, and with which password
+  auth.ts                     session cookie, role guards, password check, lockout
+  throttle.ts                 the 8-attempt / 15-minute rule, in one place
+  password.ts                 scrypt hashing
+  queries.ts                  read layer (ratings, averages, directory, admin metrics)
+  metrics.ts                  pure maths: weighted averages, windows, trend, attention
+  seed.ts                     demo dataset
+  meals.ts, validation.ts     dates, IST helpers, shared rules
+tests/e2e/messmate.spec.ts    Playwright end-to-end suite
+playwright.config.ts          test server on :3100 + isolated database
+scripts/reset-test-data.mjs   clears the test database before a run
+scripts/bootstrap-admin.mjs   first mess + admin for a new deployment
+scripts/backup-db.mjs         online SQLite backup (VACUUM INTO + integrity check)
+scripts/backup-loop.mjs       daily backup loop started by the container
+scripts/container-entry.mjs   image entrypoint: optional restore, backups, server
+scripts/grant-access.mjs      unlock / re-password from the host machine
+Dockerfile, render.yaml       single-container deploy with a /data volume
+DEPLOY.md                     deployment, backups and the restore drill
+data/messmate.db              generated on first run (git-ignored)
 ```
 
-Tests are re-runnable: students are capped at 3 reports/hour and 5 comments per
-10 minutes by the database triggers, and the report test asserts whichever
-report the student actually has saved rather than assuming headroom.
+### Data
 
+There is no database server to configure. `lib/db.ts` opens a SQLite file at
+`data/messmate.db` using Node's built-in `node:sqlite`, with WAL journaling and
+`BEGIN IMMEDIATE` transactions so two students rating at once cannot lose each
+other's writes. The schema (messes, users, sessions, menus, menu_items, ratings,
+feedback, reports, dish_flags, audit_log, notifications, login_failures) is
+created on open; an empty database is seeded with the demo dataset.
+
+The schema itself lives in `lib/schema.sql` and is applied on every open (all
+statements are `IF NOT EXISTS`), so the app and the operator scripts share one
+description of the database. In production, `DATABASE_FILE` points at a file on a
+mounted volume; in development it defaults to `data/messmate.db`.
+
+Delete `data/messmate.db` (and any `-wal` / `-shm` files beside it) to start
+over. Everything runs through `lib/db.ts`, `lib/queries.ts` and the server
+actions, so moving to Postgres later means rewriting those SQL calls, not the
+pages.
+
+### Deploying
+
+Production never seeds the demo accounts: an empty production database stays
+empty, and the first admin is created with `npm run bootstrap`. The demo password
+documented above exists only in development and the test suite (`lib/demo.ts`).
+
+`Dockerfile` + `render.yaml` deploy the whole app as one container with a
+persistent volume at `/data`, a health check at `/api/health` and a daily backup
+loop that writes `VACUUM INTO` copies beside the database. Full instructions,
+environment variables, the first-admin command and the restore drill are in
+[DEPLOY.md](DEPLOY.md).
+
+### Security notes
+
+- Passwords are stored as `salt:scrypt-hash` and never leave the server; the
+  session shape sent to components has only id, name, email, role and mess.
+- Sessions are random 32-byte tokens in an httpOnly, sameSite=lax cookie; sign-out
+  deletes the row as well as the cookie. A password reset deletes every session
+  for that user, so a stolen cookie stops working.
+- Sign-in is limited to 8 failed attempts per email per 15 minutes, recorded in
+  `login_failures`; a correct password clears the counter. Because scrypt is slow
+  on purpose, the limit also protects the server from CPU exhaustion. The rule
+  lives in one place (`lib/throttle.ts`) so the action, the access screen and the
+  script cannot disagree about what "locked" means.
+- Email lookups are case-insensitive, and lockout counters are keyed by the
+  lower-cased address, so `Aarav@…` cannot buy itself a second allowance.
+- An unknown email still runs a throwaway scrypt comparison, so sign-in timing
+  does not reveal which addresses have accounts.
+- The admin can clear a lockout or reset a password from `/admin/access`. If the
+  only admin is locked out, `npm run access` does the same job from the machine
+  that holds the database — that escape hatch is the only way back in without
+  editing SQLite by hand.
+- Every `/admin` page and every admin server action re-checks the role — hiding
+  the nav link is not the control.
+- Students can only rate, comment on or flag menus belonging to their own mess,
+  and only for meals that have already been served.
+- Hiding a meal is a soft delete (`menus.deleted_at`); ratings, comments and
+  flags stay on record and the meal can be restored. Hiding a comment clears the
+  public flag without deleting the student's words.
+- Every admin change writes an `audit_log` row (who, what, when), shown on the
+  dashboard.
+- Public reviews show initials only; the full student name is admin-only.
 
 ---
-## Security (17/17 checks pass)
 
-Three layers, each independently verified:
-
-1. **Row-level security** is the authority. `scripts/check-security.mjs` talks to
-   the public REST API with the anon key only — the same power a browser has — and
-   proves the boundaries below.
-2. **Server-side role checks.** `app/(app)/admin/layout.tsx` redirects any profile
-   whose `role !== "admin"`, and every action in `app/(app)/admin/actions.ts`
-   re-runs `requireAdmin()` before touching the database. The nav hiding the Admin
-   link is convenience, not security.
-3. **No secret on the page.** `SUPABASE_SERVICE_ROLE_KEY` is read only by
-   `scripts/seed.mjs` in Node; it is never imported by app code and never prefixed
-   with `NEXT_PUBLIC_`. Passwords live in `auth.users`, which the API does not
-   expose; `profiles` carries only `id, name, role, mess_id, created_at`.
-
-- Anonymous readers get zero feedback/rating/report/profile rows from the API
-- A student sees **only their own** rows (ratings, feedback, reports, profile)
-- Cross-mess rating and spoofed-feedback writes are rejected by RLS
-- Report triage returns 0 rows for students
-- `auth.users` is not readable from the API
-- The admin legitimately sees 424 ratings from 10 students
-- Profile rows carry no password material (`password`, `secret`, `token`)
-- Public pages never return raw ratings or comments — only the aggregates and
-  masked initials produced by the `0003` security-definer functions
-
-The Node verification script is at `scripts/check-security.mjs` and is invoked via
-`npm run check:security`.
-
----
 ## Design system
 
-Tokens live in `app/globals.css` under `@theme`:
-
-| Token | Value | Use |
-| --- | --- | --- |
-| `cream-100` / `cream-50` | `#fff8ea` / `#fffdf7` | page + card surfaces |
-| `brand-500` / `brand-600` | `#f97316` / `#ea580c` | primary actions, active nav |
-| `cocoa-900` / `cocoa-500` | `#3e2a1e` / `#806a58` | headings / body copy |
-| `leaf-100` / `leaf-700` | `#dff3e4` / `#2f7a46` | "all good" badges |
-| `danger` / `danger-soft` | `#dc2626` / `#fde8e6` | errors, toasts |
-| `--font-display` | Baloo 2 | headings, wordmark |
-| `--font-sans` | Nunito | body, labels |
-
-Conventions: pill buttons at `h-12`/`h-14` (48–56 px tap targets), `rounded-3xl` cards with
-`--shadow-warm`, mobile-first layouts, skeletons from `components/ui/skeleton.tsx`, and every
-failure surfaced with `useToast()` plus an inline message.
+Tokens live in `app/globals.css` under `@theme`: `cream-50/100/200/300` surfaces,
+`brand-500/600` actions, `cocoa-400/500/700/900` text, `leaf-100/700` good states,
+`star` amber and `danger` red. Headings use Baloo 2, body copy uses Nunito.
+Pill buttons are 44–56 px tall, cards are `rounded-3xl` with a soft warm shadow,
+and admin tables collapse into cards on phones.
 
 ---
-## How auth works
 
-1. `proxy.ts` (Next 16's renamed middleware) refreshes the Supabase cookie on every request and
-   redirects signed-out visitors to `/login?next=…`.
-2. Server Components/Actions use `lib/supabase/server.ts`; the browser uses
-   `lib/supabase/client.ts`.
-3. `getSession()` in `lib/auth.ts` reads the user and their profile once per request.
-4. Login/signup actions read `profiles.role` and redirect with `homeForRole()`.
-5. `app/(app)/layout.tsx` re-checks the session server-side, and
-   `app/(app)/admin/layout.tsx` re-checks the role for every admin sub-page —
-   the nav hiding the Admin link is convenience, not security.
+## Not included
 
----
-## Next milestones / gaps
+Deployment is one container and one volume ([DEPLOY.md](DEPLOY.md)); the e2e
+suite covers the flows listed above, not visual regressions or load time.
 
-**Shipped in this pass:** admin console (overview cards, Recharts trend + meal
-comparison, needs-attention flags, menu manager, feedback table, reports inbox),
-multi-mess discovery (directory, detail, compare, `price_per_meal`), 4 seeded
-messes with distinct ratings and prices, 19/19 E2E tests, 17/17 security checks,
-Vercel + Supabase deployment docs.
+Deliberately out of scope so far:
 
-Still open, roughly in priority order:
-
-1. **One mess per administrator.** `getAdminMess()` reads the admin's own
-   `profile.mess_id`, so the menu manager edits one mess even though the overview
-   aggregates all of them. A super-admin needs a mess picker plus an RLS policy
-   that lists the messes they may write.
-2. **Reports have no delete path.** RLS lets students insert and read their own
-   reports but never delete, and admins only update status. That is deliberate,
-   but it means a test run cannot clean up after itself, so the report test
-   tolerates the 3-per-hour limit instead. A documented purge job (or an
-   admin-delete policy) would make the suite fully self-cleaning.
-3. **No unit-test runner.** Vitest/Testing Library are not installed (the install
-   does not complete in this environment), so the pure helpers
-   (`lib/validation.ts`, `lib/pricing.ts`, the aggregation maths inside
-   `lib/data/admin.ts`) are only covered indirectly through the E2E suite. Fast
-   failing units would be cheap to add once the runner lands.
-4. **Aggregation happens in Node, not Postgres.** The overview pulls up to 30 days
-   of menus and ratings and reduces them in JS, and the directory filters search
-   terms in JS. Fine at demo scale; a `security definer` RPC (like
-   `mess_directory_stats` already is) would scale better.
-5. **Hard row caps, no pagination.** Feedback 400, reports 200, directory 100
-   messes. The UI says when a list is truncated, but there is no next page.
-6. **No notifications** when a report's status changes, and no email/push channel.
-7. **Menu page shows three days** (yesterday/today/tomorrow); a weekly view would
-   use the same data that is already seeded.
-8. **Public pages are not cached.** `/messes` and `/messes/[id]` render per
-   request; `revalidate`/ISR or a short CDN TTL would cut database load, and the
-   2 s budget should be re-measured against a hosted region.
-9. **No CI.** `npm run lint`, `npx tsc --noEmit`, `npm run check:security` and
-   `npm run test:e2e` all pass locally but nothing runs them on push.
-10. **Demo credentials are fixed and shared.** The seed gives every account the same
-    password (see `scripts/seed.mjs`), so it is guessable — rotate or delete those
-    users before any real deployment, and never reuse them for a hosted project.
-11. **Masked initials can collide** inside a mess (`A. S.` twice), and prices are
-    per-mess only — no per-meal or slab pricing.
-
----
-## License
-
-MIT
+- **Transactional email.** Notifications are in-app only; sending mail needs a
+  provider account and API key.
+- **Report photos.** Needs object storage (and a moderation story for uploads).
+- **Skip-meal credits.** Requires a refund policy and a billing integration
+  before any number in it can be trusted.
+- **PDF export.** The feedback table exports CSV; a PDF would need a rendering
+  dependency, and the browser's own Print → Save as PDF covers the one-off case.
+- **Horizontal scaling.** SQLite is a single-writer database, so the deploy is
+  deliberately one instance. A multi-instance setup needs the Postgres move.
+- **Schema migrations.** The schema is applied additively on boot; changing a
+  live column needs a migration runner that does not exist yet.

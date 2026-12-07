@@ -4,109 +4,57 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { Icon } from "@/components/icons";
 
-type ToastTone = "error" | "success" | "info";
+type Tone = "success" | "error";
+type Toast = { id: number; message: string; tone: Tone };
 
-type ToastItem = {
-  id: number;
-  message: string;
-  tone: ToastTone;
+type ToastApi = {
+  show: (message: string, tone?: Tone) => void;
 };
 
-type ToastInput = {
-  message: string;
-  tone?: ToastTone;
-  durationMs?: number;
-};
-
-type ToastContextValue = {
-  toast: (input: ToastInput) => void;
-  dismiss: (id: number) => void;
-};
-
-const ToastContext = createContext<ToastContextValue | null>(null);
-
-const toneStyles: Record<ToastTone, string> = {
-  error: "border-danger/25 bg-danger-soft text-[#8f1f17]",
-  success: "border-leaf-700/20 bg-leaf-100 text-[#1f5a33]",
-  info: "border-cream-300 bg-white text-cocoa-700",
-};
-
-const toneIcon: Record<ToastTone, string> = {
-  error: "!",
-  success: "✓",
-  info: "i",
-};
+const ToastContext = createContext<ToastApi | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const nextId = useRef(1);
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const dismiss = useCallback((id: number) => {
-    const timer = timers.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      timers.current.delete(id);
-    }
-    setToasts((current) => current.filter((item) => item.id !== id));
+  const show = useCallback((message: string, tone: Tone = "success") => {
+    const id = Date.now() + Math.random();
+    setToasts((current) => [...current, { id, message, tone }]);
+    setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id));
+    }, 4000);
   }, []);
 
-  const toast = useCallback(
-    ({ message, tone = "info", durationMs = 5000 }: ToastInput) => {
-      const id = nextId.current++;
-      setToasts((current) => [...current.slice(-2), { id, message, tone }]);
-      const timer = setTimeout(() => dismiss(id), durationMs);
-      timers.current.set(id, timer);
-    },
-    [dismiss],
-  );
-
-  useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      pending.forEach((timer) => clearTimeout(timer));
-      pending.clear();
-    };
-  }, []);
-
-  const value = useMemo(() => ({ toast, dismiss }), [toast, dismiss]);
+  const api = useMemo(() => ({ show }), [show]);
 
   return (
-    <ToastContext.Provider value={value}>
+    <ToastContext.Provider value={api}>
       {children}
       <div
+        className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex flex-col items-center gap-2 px-4 md:bottom-6"
+        role="status"
         aria-live="polite"
-        aria-atomic="false"
-        className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex flex-col items-center gap-2 px-4 sm:bottom-6"
       >
-        {toasts.map((item) => (
+        {toasts.map((toast) => (
           <div
-            key={item.id}
-            role="status"
-            className={`pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-2xl border px-4 py-3 text-sm font-semibold shadow-[var(--shadow-warm)] ${toneStyles[item.tone]}`}
+            key={toast.id}
+            className={`pointer-events-auto flex max-w-sm items-start gap-2 rounded-2xl px-4 py-3 text-sm font-semibold shadow-warm ${
+              toast.tone === "error"
+                ? "bg-danger-soft text-danger"
+                : "bg-leaf-100 text-leaf-700"
+            }`}
           >
-            <span
-              aria-hidden
-              className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-white/70 text-xs font-extrabold"
-            >
-              {toneIcon[item.tone]}
-            </span>
-            <p className="flex-1 leading-snug">{item.message}</p>
-            <button
-              type="button"
-              onClick={() => dismiss(item.id)}
-              aria-label="Dismiss message"
-              className="-mr-1 grid size-7 shrink-0 place-items-center rounded-full text-base opacity-60 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
-            >
-              ×
-            </button>
+            <Icon
+              name={toast.tone === "error" ? "alert" : "check"}
+              size={18}
+              className="mt-0.5 shrink-0"
+            />
+            <span>{toast.message}</span>
           </div>
         ))}
       </div>
@@ -114,10 +62,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useToast() {
+export function useToast(): ToastApi {
   const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error("useToast must be used inside <ToastProvider>.");
-  }
-  return context;
+  return context ?? { show: () => {} };
 }
