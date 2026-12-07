@@ -99,8 +99,15 @@ test.describe("student menu", () => {
       .getByLabel("Email")
       .fill(`e2e-rater-${Date.now()}@messmate.test`);
     await page.getByLabel("Password").fill("Testing@123");
-    await page.getByLabel("Your mess").selectOption("sunrise");
     await page.getByRole("button", { name: "Create account" }).click();
+
+    // Signup no longer asks for a mess: the picker comes straight after it.
+    await expect(page).toHaveURL(/\/join-mess$/);
+    await page
+      .locator("li")
+      .filter({ hasText: "Sunrise Hostel Mess" })
+      .getByRole("button", { name: "Join" })
+      .click();
     await expect(page).toHaveURL(/\/menu$/);
 
     const lunch = mealCard(page, "Lunch");

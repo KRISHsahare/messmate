@@ -242,9 +242,57 @@ const rawQueryable: Queryable = {
   run: (sql, ...params) => rawRun(sql, params),
 };
 
+/**
+ * `users.mess_id` became optional when signup stopped asking for a mess. The DDL
+ * above only creates tables, so a database made before that change keeps its
+ * NOT NULL constraint and has to be relaxed once: an ALTER on Postgres, a table
+ * rebuild on SQLite (which cannot drop a constraint in place).
+ */
+async function relaxMessId(): Promise<void> {
+  const db = await sqlite();
+  const columns = db.prepare("PRAGMA table_info(users)").all() as {
+    name: string;
+    notnull: number;
+  }[];
+
+  const column = columns.find((entry) => entry.name === "mess_id");
+  if (!column || column.notnull === 0) return;
+
+  // Foreign keys stay off for the rebuild: other tables reference users(id),
+  // and dropping it with enforcement on would fail.
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    db.exec(`
+      CREATE TABLE users_relaxed (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('student', 'admin')),
+        mess_id TEXT REFERENCES messes(id),
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO users_relaxed (id, email, name, role, mess_id, password_hash, created_at)
+        SELECT id, email, name, role, mess_id, password_hash, created_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_relaxed RENAME TO users;
+      CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(lower(email));
+      CREATE INDEX IF NOT EXISTS users_mess ON users(mess_id);
+      COMMIT;
+    `);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
 async function applySchema(): Promise<void> {
   if (!USING_POSTGRES) {
     (await sqlite()).exec(readSchema());
+    await relaxMessId();
     return;
   }
 
@@ -252,6 +300,7 @@ async function applySchema(): Promise<void> {
   try {
     await client.query("SELECT pg_advisory_lock($1)", [SCHEMA_LOCK]);
     await client.query(readSchema());
+    await client.query("ALTER TABLE users ALTER COLUMN mess_id DROP NOT NULL");
   } finally {
     await client
       .query("SELECT pg_advisory_unlock($1)", [SCHEMA_LOCK])

@@ -17,12 +17,14 @@ CREATE TABLE IF NOT EXISTS messes (
   accent TEXT NOT NULL
 );
 
+-- mess_id is nullable on purpose: signing up takes a name, email and password,
+-- and the mess is chosen after signing in (see app/(public)/join-mess).
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL,
   name TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('student', 'admin')),
-  mess_id TEXT NOT NULL REFERENCES messes(id),
+  mess_id TEXT REFERENCES messes(id),
   password_hash TEXT NOT NULL,
   created_at TEXT NOT NULL
 );

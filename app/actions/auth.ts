@@ -12,7 +12,7 @@ import {
 } from "@/lib/auth";
 import { newId, run } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
-import { allMesses, messById, userByEmail } from "@/lib/queries";
+import { userByEmail } from "@/lib/queries";
 import { isValidEmail, LIMITS } from "@/lib/validation";
 
 export type AuthState = {
@@ -61,7 +61,10 @@ export async function loginAction(
 
   await clearLoginFailures(email);
   await startSession(user.id);
-  redirect(safeNext(formData.get("next")) ?? homeForRole(user.role));
+  redirect(
+    safeNext(formData.get("next")) ??
+      (user.mess_id ? homeForRole(user.role) : "/join-mess"),
+  );
 }
 
 export async function signupAction(
@@ -71,7 +74,6 @@ export async function signupAction(
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  const messId = String(formData.get("mess_id") ?? "");
 
   if (name.length < 2) {
     return {
@@ -101,29 +103,22 @@ export async function signupAction(
     };
   }
 
-  const mess = (await messById(messId)) ?? (await allMesses())[0];
-  if (!mess) {
-    return {
-      error: "No mess is configured yet. Ask your secretary to set one up.",
-      name,
-      email,
-    };
-  }
-
+  // No mess yet: the account is created first, and the mess is picked on the
+  // next page (app/(public)/join-mess), so people can sign up before the board
+  // has any mess at all.
   const id = newId("user");
   await run(
     `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
-     VALUES (?, ?, ?, 'student', ?, ?, ?)`,
+     VALUES (?, ?, ?, 'student', NULL, ?, ?)`,
     id,
     email,
     name,
-    mess.id,
     hashPassword(password),
     new Date().toISOString(),
   );
 
   await startSession(id);
-  redirect("/menu");
+  redirect("/join-mess");
 }
 
 export async function logoutAction(): Promise<void> {

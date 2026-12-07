@@ -90,7 +90,8 @@ export type UserRecord = {
   name: string;
   email: string;
   role: Role;
-  mess_id: string;
+  /** Null until the account picks a mess after signing in. */
+  mess_id: string | null;
   password_hash: string;
 };
 
@@ -106,7 +107,10 @@ export async function userByEmail(email: string): Promise<UserRecord | null> {
     name: text(row.name),
     email: text(row.email),
     role: text(row.role) as Role,
-    mess_id: text(row.mess_id),
+    mess_id:
+      row.mess_id === null || row.mess_id === undefined
+        ? null
+        : text(row.mess_id),
     password_hash: text(row.password_hash),
   };
 }

@@ -4,11 +4,7 @@ import { useActionState } from "react";
 import { Icon } from "@/components/icons";
 import { signupAction, type AuthState } from "@/app/actions/auth";
 
-export function SignupForm({
-  messes,
-}: {
-  messes: { id: string; name: string; location: string }[];
-}) {
+export function SignupForm() {
   const [state, formAction, pending] = useActionState<AuthState, FormData>(
     signupAction,
     null,
@@ -71,19 +67,6 @@ export function SignupForm({
           className="field"
           placeholder="At least 8 characters"
         />
-      </div>
-
-      <div>
-        <label className="label" htmlFor="mess_id">
-          Your mess
-        </label>
-        <select id="mess_id" name="mess_id" className="field" required>
-          {messes.map((mess) => (
-            <option key={mess.id} value={mess.id}>
-              {mess.name} — {mess.location}
-            </option>
-          ))}
-        </select>
       </div>
 
       <button type="submit" className="btn btn-primary w-full" disabled={pending}>

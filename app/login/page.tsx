@@ -68,9 +68,6 @@ export default async function LoginPage({
           </ul>
         </div>
 
-        <p className="relative text-xs text-cream-200/50">
-          Four messes · 30 days of menus · one honest rating
-        </p>
       </section>
 
       <section className="flex items-center justify-center px-4 py-12 sm:px-8">
@@ -81,9 +78,6 @@ export default async function LoginPage({
               <span className="font-display text-xl font-extrabold">
                 MESS <span className="text-brand-600">MATE</span>
               </span>
-            </Link>
-            <Link href="/messes" className="text-sm font-bold text-cocoa-500">
-              Browse messes
             </Link>
           </div>
 

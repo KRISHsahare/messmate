@@ -3,7 +3,6 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BowlMark } from "@/components/logo";
 import { getSessionUser, homeForRole } from "@/lib/auth";
-import { allMesses } from "@/lib/queries";
 import { SignupForm } from "./signup-form";
 
 export const metadata: Metadata = { title: "Create your account" };
@@ -11,12 +10,6 @@ export const metadata: Metadata = { title: "Create your account" };
 export default async function SignupPage() {
   const user = await getSessionUser();
   if (user) redirect(homeForRole(user.role));
-
-  const messes = (await allMesses()).map((mess) => ({
-    id: mess.id,
-    name: mess.name,
-    location: mess.location,
-  }));
 
   return (
     <div className="bg-warm-wash flex min-h-screen flex-col items-center px-4 py-10 sm:px-8">
@@ -32,12 +25,11 @@ export default async function SignupPage() {
           Join your mess board
         </h1>
         <p className="mt-1.5 text-sm text-cocoa-500">
-          Pick the mess you eat at. You can rate meals, leave feedback and file
-          reports right away.
+          Create an account first — you pick your mess on the next step.
         </p>
 
         <div className="card mt-6 p-5 sm:p-7">
-          <SignupForm messes={messes} />
+          <SignupForm />
         </div>
 
         <p className="mt-5 text-center text-sm text-cocoa-500">

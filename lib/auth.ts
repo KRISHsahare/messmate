@@ -25,8 +25,18 @@ export type SessionUser = {
   name: string;
   email: string;
   role: Role;
-  mess_id: string;
+  /** Null until the account picks a mess after signing in. */
+  mess_id: string | null;
 };
+
+/** A session that has chosen a mess: what every mess-scoped page works with. */
+export type MessUser = SessionUser & { mess_id: string };
+
+/** Sends accounts that have not picked a mess to the picker, then narrows. */
+function withMess(user: SessionUser): MessUser {
+  if (!user.mess_id) redirect("/join-mess");
+  return user as MessUser;
+}
 
 export function homeForRole(role: Role): string {
   return role === "admin" ? "/admin" : "/menu";
@@ -56,7 +66,10 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     name: String(row.name),
     email: String(row.email),
     role: String(row.role) as Role,
-    mess_id: String(row.mess_id),
+    mess_id:
+      row.mess_id === null || row.mess_id === undefined
+        ? null
+        : String(row.mess_id),
   };
 }
 
@@ -66,16 +79,16 @@ export async function requireUser(): Promise<SessionUser> {
   return user;
 }
 
-export async function requireStudent(): Promise<SessionUser> {
+export async function requireStudent(): Promise<MessUser> {
   const user = await requireUser();
   if (user.role === "admin") redirect("/admin");
-  return user;
+  return withMess(user);
 }
 
-export async function requireAdmin(): Promise<SessionUser> {
+export async function requireAdmin(): Promise<MessUser> {
   const user = await requireUser();
   if (user.role !== "admin") redirect("/menu");
-  return user;
+  return withMess(user);
 }
 
 export async function startSession(userId: string): Promise<void> {
