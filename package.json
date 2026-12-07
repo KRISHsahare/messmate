@@ -15,7 +15,8 @@
     "test:e2e": "playwright test",
     "access": "node scripts/grant-access.mjs",
     "bootstrap": "node scripts/bootstrap-admin.mjs",
-    "backup": "node scripts/backup-db.mjs"
+    "backup": "node scripts/backup-db.mjs",
+    "messes": "node scripts/import-messes.mjs"
   },
   "dependencies": {
     "next": "^16",

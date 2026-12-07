@@ -117,6 +117,22 @@ npm run access -- --email you@hostel.edu --unlock     # clear the 8-attempt lock
 npm run access -- --email you@hostel.edu --password 'NewPass123'  # new password + sign out everywhere
 ```
 
+### Loading a list of messes
+
+`/join-mess` adds one mess at a time. To fill the public directory from a
+spreadsheet, save it as CSV with the columns `name, area, price` and run:
+
+```bash
+npm run messes -- --file messes.csv --dry-run   # validate only, nothing written
+npm run messes -- --file messes.csv             # insert (Postgres or SQLite)
+```
+
+It applies the same rules as the create-mess form — 2–80 character name and
+area, ₹1–₹5000 per meal — and refuses a name the directory already has in any
+case. One bad row stops the run before anything is written; pass
+`--skip-invalid` to load the good rows anyway. Set `DATABASE_URL` (or `--url
+'postgres://…'`) to target the deployed database.
+
 ---
 
 ## How it is put together
