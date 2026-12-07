@@ -10,6 +10,28 @@ export const metadata: Metadata = {
     "Compare hostel messes in Pune: price per meal, average student rating and today's menu.",
 };
 
+/** "Four kitchens, one honest scoreboard", counted from the directory itself. */
+function headline(count: number): string {
+  if (count === 0) return "One honest scoreboard, waiting for its first kitchen";
+
+  const words = [
+    "No",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "Ten",
+  ];
+  const number = words[count] ?? String(count);
+
+  return `${number} ${count === 1 ? "kitchen" : "kitchens"}, one honest scoreboard`;
+}
+
 export default async function MessesPage() {
   const [user, directory] = await Promise.all([
     getSessionUser(),
@@ -24,7 +46,7 @@ export default async function MessesPage() {
           Mess directory
         </p>
         <h1 className="mt-2 font-display text-3xl font-extrabold sm:text-4xl">
-          Four kitchens, one honest scoreboard
+          {headline(directory.length)}
         </h1>
         <p className="mt-2 text-sm text-cocoa-500 sm:text-base">
           Price per meal, average rating over the last month and today&apos;s

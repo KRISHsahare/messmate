@@ -7,6 +7,24 @@ import { messById } from "@/lib/queries";
 
 export type JoinState = { error?: string } | null;
 
+const DUPLICATE_MESS_NAME =
+  "A mess with that name is already listed. Join it from the list instead.";
+
+/** The unique index on `messes(lower(name))`, whichever engine raised it. */
+function isDuplicateMessName(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as {
+    code?: string;
+    message?: string;
+  };
+
+  if (code === "23505") return true; // Postgres unique_violation
+
+  return (
+    /unique constraint failed/i.test(message ?? "") &&
+    /messes_name_unique|messes\.name/i.test(message ?? "")
+  );
+}
+
 /** Attaches the signed-in account to a mess from the picker. */
 export async function joinMessAction(formData: FormData): Promise<void> {
   const user = await requireUser();
@@ -59,37 +77,41 @@ export async function createMessAction(
     name,
   );
   if (clash) {
-    return {
-      error:
-        "A mess with that name is already listed. Join it from the list instead.",
-    };
+    return { error: DUPLICATE_MESS_NAME };
   }
 
   const id = newId("mess");
 
-  await transaction(async (tx) => {
-    await tx.run(
-      `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
-       VALUES (?, ?, ?, ?, ?, ?, 'orange')`,
-      id,
-      name,
-      location,
-      location,
-      Math.round(price * 100) / 100,
-      "Rated by the people who eat here",
-    );
-    await tx.run(
-      "UPDATE users SET role = 'admin', mess_id = ? WHERE id = ?",
-      id,
-      user.id,
-    );
-    await recordAudit(tx, {
-      actorId: user.id,
-      actorName: user.name,
-      action: "mess.create",
-      summary: `Set up ${name}`,
+  try {
+    await transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
+         VALUES (?, ?, ?, ?, ?, ?, 'orange')`,
+        id,
+        name,
+        location,
+        location,
+        Math.round(price * 100) / 100,
+        "Rated by the people who eat here",
+      );
+      await tx.run(
+        "UPDATE users SET role = 'admin', mess_id = ? WHERE id = ?",
+        id,
+        user.id,
+      );
+      await recordAudit(tx, {
+        actorId: user.id,
+        actorName: user.name,
+        action: "mess.create",
+        summary: `Set up ${name}`,
+      });
     });
-  });
+  } catch (error) {
+    // The check above leaves a gap: two people can submit the same name at the
+    // same moment. The unique index on `lower(name)` rejects the loser here.
+    if (isDuplicateMessName(error)) return { error: DUPLICATE_MESS_NAME };
+    throw error;
+  }
 
   redirect("/admin");
 }

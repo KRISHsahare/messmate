@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS messes (
   tagline TEXT NOT NULL,
   accent TEXT NOT NULL
 );
+-- `messes.name` is unique, ignoring case, through the `messes_name_unique` index
+-- that lib/db.ts creates after applying this file. It is not here because a
+-- database that predates the rule can already hold duplicates, and a statement
+-- that fails in this file would take every request down.
 
 -- mess_id is nullable on purpose: signing up takes a name, email and password,
 -- and the mess is chosen after signing in (see app/(public)/join-mess).

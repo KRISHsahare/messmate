@@ -289,10 +289,58 @@ async function relaxMessId(): Promise<void> {
   }
 }
 
+/**
+ * A mess name is how a mess is recognised in the public directory, so two messes
+ * cannot share one (ignoring case and spacing). This index is created here, not
+ * in `lib/schema.sql`, because the schema is applied unattended: a database that
+ * predates the rule can already hold duplicates, and a statement that fails
+ * there would take every request down. The index is attempted on each start and
+ * skipped, with a warning naming the duplicates, until they are renamed.
+ */
+const UNIQUE_MESS_NAME_INDEX =
+  "CREATE UNIQUE INDEX IF NOT EXISTS messes_name_unique ON messes(lower(name))";
+
+async function createUniqueMessNameIndex(
+  exec: (sql: string) => Promise<unknown>,
+): Promise<void> {
+  try {
+    await exec(UNIQUE_MESS_NAME_INDEX);
+    return;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const duplicates = await duplicateMessNames();
+
+    console.warn(
+      `[messmate] Mess names could not be made unique (${reason}).` +
+        (duplicates.length
+          ? ` Rename these duplicates and the index is created on the next start: ${duplicates.join(", ")}.`
+          : " The index will be retried on the next start."),
+    );
+  }
+}
+
+/** The names the unique index above would reject, for the warning it logs. */
+async function duplicateMessNames(): Promise<string[]> {
+  const rows = await rawAll(
+    `SELECT lower(name) AS name, COUNT(*) AS total
+       FROM messes
+      GROUP BY lower(name)
+     HAVING COUNT(*) > 1
+      ORDER BY name`,
+    [],
+  ).catch(() => [] as Row[]);
+
+  return rows
+    .slice(0, 5)
+    .map((row) => `"${String(row.name)}" ×${Number(row.total)}`);
+}
+
 async function applySchema(): Promise<void> {
   if (!USING_POSTGRES) {
-    (await sqlite()).exec(readSchema());
+    const db = await sqlite();
+    db.exec(readSchema());
     await relaxMessId();
+    await createUniqueMessNameIndex(async (sql) => db.exec(sql));
     return;
   }
 
@@ -301,6 +349,8 @@ async function applySchema(): Promise<void> {
     await client.query("SELECT pg_advisory_lock($1)", [SCHEMA_LOCK]);
     await client.query(readSchema());
     await client.query("ALTER TABLE users ALTER COLUMN mess_id DROP NOT NULL");
+    // Inside the lock, so two cold starts cannot race the index into existence.
+    await createUniqueMessNameIndex((sql) => client.query(sql));
   } finally {
     await client
       .query("SELECT pg_advisory_unlock($1)", [SCHEMA_LOCK])
