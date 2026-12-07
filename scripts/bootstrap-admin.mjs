@@ -55,6 +55,7 @@ if (has("help") || has("h")) {
       "  --password <value>    password; generated and printed when omitted",
       "  --name <name>         display name (defaults to the email's local part)",
       '  --mess <name>         mess name (default "My Hostel Mess")',
+      "  --no-mess             create only the admin; they pick or set up a mess after signing in",
       "  --mess-id <id>        mess id (defaults to a slug of the mess name)",
       "  --location <text>     shown in the directory",
       "  --address <text>      full address",
@@ -89,6 +90,8 @@ if (suppliedPassword !== null && suppliedPassword.length < MIN_PASSWORD) {
   fail(`Use at least ${MIN_PASSWORD} characters.`);
 }
 const password = suppliedPassword ?? randomBytes(12).toString("base64url");
+
+const noMess = has("no-mess");
 
 const messName = (value("mess") ?? "My Hostel Mess").trim();
 const messId = (
@@ -137,6 +140,8 @@ async function connect() {
     };
 
     await client.query(schema);
+    // Older databases had users.mess_id NOT NULL; --no-mess needs it nullable.
+    await client.query("ALTER TABLE users ALTER COLUMN mess_id DROP NOT NULL");
 
     return {
       label: databaseUrl.replace(/:[^:@/]+@/, ":****@"),
@@ -204,22 +209,24 @@ try {
 
   await db.exec("BEGIN");
   try {
-    await db.run(
-      `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
-       VALUES (?, ?, ?, ?, ?, ?, 'orange')
-       ON CONFLICT(id) DO NOTHING`,
-      messId,
-      messName,
-      location,
-      address,
-      Math.round(price * 100) / 100,
-      tagline,
-    );
+    if (!noMess) {
+      await db.run(
+        `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
+         VALUES (?, ?, ?, ?, ?, ?, 'orange')
+         ON CONFLICT(id) DO NOTHING`,
+        messId,
+        messName,
+        location,
+        address,
+        Math.round(price * 100) / 100,
+        tagline,
+      );
+    }
 
     if (existingUser) {
       await db.run(
         "UPDATE users SET role = 'admin', mess_id = ?, password_hash = ?, name = ? WHERE id = ?",
-        messId,
+        noMess ? null : messId,
         passwordHash,
         name,
         existingUser.id,
@@ -231,7 +238,7 @@ try {
         `user-${randomBytes(6).toString("hex")}`,
         email,
         name,
-        messId,
+        noMess ? null : messId,
         passwordHash,
         now,
       );
@@ -258,7 +265,11 @@ try {
 
   console.log("[bootstrap] Done.");
   console.log(`  database: ${db.label}`);
-  console.log(`  mess:     ${messName} (${messId})`);
+  console.log(
+    noMess
+      ? "  mess:     (none yet — pick or set one up after signing in)"
+      : `  mess:     ${messName} (${messId})`,
+  );
   console.log(`  admin:    ${email}`);
   console.log(
     suppliedPassword === null
