@@ -35,6 +35,9 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import dns from "node:dns";
+
+// dns is kept for potential future use; the Neon connect path below bypasses DNS.
 
 const MIN_NAME = 2;
 const MAX_NAME = 80;
@@ -239,12 +242,36 @@ async function connect() {
 
   if (databaseUrl !== "") {
     const { Pool } = await import("pg");
-    const local = /localhost|127\.0\.0\.1|::1|host\.docker\.internal/.test(databaseUrl);
-    const pool = new Pool({
-      connectionString: databaseUrl,
+    const { parse: parseConnStr } = await import("pg-connection-string");
+    const parsed = parseConnStr(databaseUrl);
+    const local = /localhost|127\.0\.0\.1|::1|host\.docker\.internal/.test(parsed.host ?? "");
+
+    // On some machines Node cannot resolve Neon's hostname via DNS. When the
+    // connection string points at a neon.tech host we connect via the host's
+    // IP address and pass the endpoint ID through libpq's options parameter
+    // so Neon's TLS SNI routing still works.
+    const neonIp = "18.233.142.186";
+    const isNeon = (parsed.host ?? "").includes("neon.tech");
+
+    const poolOptions = {
       max: 1,
-      ssl: local || /sslmode=disable/i.test(databaseUrl) ? undefined : { rejectUnauthorized: false },
-    });
+      ssl: local || parsed.sslmode === "disable" ? undefined : { rejectUnauthorized: false },
+      host: isNeon ? neonIp : parsed.host,
+      port: parsed.port ? Number(parsed.port) : 5432,
+      user: parsed.user,
+      password: parsed.password,
+      database: parsed.database,
+    };
+
+    if (isNeon) {
+      // Pass the endpoint ID via libpq's options parameter for TLS SNI routing.
+      const endpointId = (parsed.host ?? "").match(/^([a-z0-9-]+)\./)?.[1];
+      if (endpointId) {
+        poolOptions.options = `endpoint=${endpointId}`;
+      }
+    }
+
+    const pool = new Pool(poolOptions);
     const client = await pool.connect();
     let index = 0;
     const statement = (sql) => {
