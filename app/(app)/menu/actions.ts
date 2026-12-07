@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireStudent } from "@/lib/auth";
-import { database, newId } from "@/lib/db";
+import { get, newId, run } from "@/lib/db";
 import { todayISO } from "@/lib/meals";
 import { LIMITS, parseStars } from "@/lib/validation";
 
@@ -14,16 +14,20 @@ export type FeedbackState = (ActionResult & { comment?: string }) | null;
  * Two students' worth of rules in one place: it must exist, belong to the
  * student's own mess, and have been served already.
  */
-function menuProblem(menuId: string, messId: string): string | null {
-  const menu = database()
-    .prepare("SELECT mess_id, date FROM menus WHERE id = ? AND deleted_at IS NULL")
-    .get(menuId) as { mess_id: string; date: string } | undefined;
+async function menuProblem(
+  menuId: string,
+  messId: string,
+): Promise<string | null> {
+  const menu = await get(
+    "SELECT mess_id, date FROM menus WHERE id = ? AND deleted_at IS NULL",
+    menuId,
+  );
 
   if (!menu) return "That meal is no longer on the menu.";
-  if (menu.mess_id !== messId) {
+  if (String(menu.mess_id) !== messId) {
     return "You can only rate meals served at your own mess.";
   }
-  if (menu.date > todayISO()) return "This meal hasn't been served yet.";
+  if (String(menu.date) > todayISO()) return "This meal hasn't been served yet.";
 
   return null;
 }
@@ -36,18 +40,21 @@ export async function rateMeal(
   const value = parseStars(stars);
   if (!value) return { error: "Pick a rating between 1 and 5 stars." };
 
-  const problem = menuProblem(menuId, user.mess_id);
+  const problem = await menuProblem(menuId, user.mess_id);
   if (problem) return { error: problem };
 
-  database()
-    .prepare(
-      `INSERT INTO ratings (id, user_id, menu_id, stars, created_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, menu_id) DO UPDATE SET
-         stars = excluded.stars,
-         created_at = excluded.created_at`,
-    )
-    .run(newId("rating"), user.id, menuId, value, new Date().toISOString());
+  await run(
+    `INSERT INTO ratings (id, user_id, menu_id, stars, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, menu_id) DO UPDATE SET
+       stars = excluded.stars,
+       created_at = excluded.created_at`,
+    newId("rating"),
+    user.id,
+    menuId,
+    value,
+    new Date().toISOString(),
+  );
 
   revalidatePath("/menu");
   revalidatePath("/my-feedback");
@@ -73,26 +80,23 @@ export async function submitFeedback(
     };
   }
 
-  const problem = menuProblem(menuId, user.mess_id);
+  const problem = await menuProblem(menuId, user.mess_id);
   if (problem) return { error: problem };
 
   // `hidden` is deliberately absent from the upsert: editing the text must not
   // undo a secretary's moderation decision.
-  database()
-    .prepare(
-      `INSERT INTO feedback (id, user_id, menu_id, comment, created_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id, menu_id) DO UPDATE SET
-         comment = excluded.comment,
-         created_at = excluded.created_at`,
-    )
-    .run(
-      newId("feedback"),
-      user.id,
-      menuId,
-      comment,
-      new Date().toISOString(),
-    );
+  await run(
+    `INSERT INTO feedback (id, user_id, menu_id, comment, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, menu_id) DO UPDATE SET
+       comment = excluded.comment,
+       created_at = excluded.created_at`,
+    newId("feedback"),
+    user.id,
+    menuId,
+    comment,
+    new Date().toISOString(),
+  );
 
   revalidatePath("/menu");
   revalidatePath("/my-feedback");
@@ -105,36 +109,40 @@ export async function submitFeedback(
 export async function toggleDishFlag(itemId: string): Promise<ActionResult> {
   const user = await requireStudent();
 
-  const item = database()
-    .prepare(
-      `SELECT mi.id AS id, m.mess_id AS mess_id, m.date AS date
-       FROM menu_items mi JOIN menus m ON m.id = mi.menu_id
-       WHERE mi.id = ? AND m.deleted_at IS NULL`,
-    )
-    .get(itemId) as { id: string; mess_id: string; date: string } | undefined;
+  const item = await get(
+    `SELECT mi.id AS id, m.mess_id AS mess_id, m.date AS date
+     FROM menu_items mi JOIN menus m ON m.id = mi.menu_id
+     WHERE mi.id = ? AND m.deleted_at IS NULL`,
+    itemId,
+  );
 
   if (!item) return { error: "That dish is no longer on the menu." };
-  if (item.mess_id !== user.mess_id) {
+  if (String(item.mess_id) !== user.mess_id) {
     return { error: "You can only flag dishes served at your mess." };
   }
-  if (item.date > todayISO()) {
+  if (String(item.date) > todayISO()) {
     return { error: "This meal hasn't been served yet." };
   }
 
-  const db = database();
-  const existing = db
-    .prepare("SELECT id FROM dish_flags WHERE user_id = ? AND item_id = ?")
-    .get(user.id, itemId) as { id: string } | undefined;
+  const existing = await get(
+    "SELECT id FROM dish_flags WHERE user_id = ? AND item_id = ?",
+    user.id,
+    itemId,
+  );
 
   if (existing) {
-    db.prepare("DELETE FROM dish_flags WHERE id = ?").run(existing.id);
+    await run("DELETE FROM dish_flags WHERE id = ?", String(existing.id));
   } else {
     // A double submit must not blow up on the (user, item) unique index.
-    db.prepare(
+    await run(
       `INSERT INTO dish_flags (id, user_id, item_id, created_at)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(user_id, item_id) DO NOTHING`,
-    ).run(newId("flag"), user.id, itemId, new Date().toISOString());
+      newId("flag"),
+      user.id,
+      itemId,
+      new Date().toISOString(),
+    );
   }
 
   revalidatePath("/menu");

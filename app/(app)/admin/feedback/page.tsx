@@ -73,7 +73,7 @@ export default async function AdminFeedbackPage({
     : "created";
   const direction = params.dir === "asc" ? "asc" : "desc";
 
-  const rows = filterAndSortFeedback(feedbackRows(user.mess_id), {
+  const rows = filterAndSortFeedback(await feedbackRows(user.mess_id), {
     from,
     to,
     mealType: meal,

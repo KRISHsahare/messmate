@@ -36,7 +36,7 @@ export async function GET(request: Request) {
     ? (sortParam as FeedbackSort)
     : "created";
 
-  const rows = filterAndSortFeedback(feedbackRows(user.mess_id), {
+  const rows = filterAndSortFeedback(await feedbackRows(user.mess_id), {
     from,
     to,
     mealType: isMealType(mealParam) ? mealParam : "all",

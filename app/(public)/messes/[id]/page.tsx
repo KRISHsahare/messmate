@@ -20,7 +20,7 @@ type PageParams = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: PageParams): Promise<Metadata> {
   const { id } = await params;
-  const detail = messDetail(id);
+  const detail = await messDetail(id);
   if (!detail) return { title: "Mess not found" };
 
   return {
@@ -35,7 +35,7 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
 
 export default async function MessDetailPage({ params }: PageParams) {
   const { id } = await params;
-  const detail = messDetail(id);
+  const detail = await messDetail(id);
   if (!detail) notFound();
 
   const { mess, stats, today, upcoming, breakdown, reviews } = detail;

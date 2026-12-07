@@ -12,7 +12,7 @@ export default async function SignupPage() {
   const user = await getSessionUser();
   if (user) redirect(homeForRole(user.role));
 
-  const messes = allMesses().map((mess) => ({
+  const messes = (await allMesses()).map((mess) => ({
     id: mess.id,
     name: mess.name,
     location: mess.location,

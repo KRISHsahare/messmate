@@ -25,7 +25,7 @@ const ADMIN_POINTS = [
 
 export default async function HomePage() {
   const user = await getSessionUser();
-  const directory = messDirectory();
+  const directory = await messDirectory();
 
   const totalRatings = directory.reduce(
     (sum, row) => sum + row.stats.ratingCount,

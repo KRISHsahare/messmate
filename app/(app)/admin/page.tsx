@@ -49,9 +49,9 @@ function ScoreCard({
 
 export default async function AdminDashboardPage() {
   const user = await requireAdmin();
-  const overview = adminOverview(user.mess_id);
-  const flagged = topFlaggedDishes(user.mess_id);
-  const activity = auditEntries(6);
+  const overview = await adminOverview(user.mess_id);
+  const flagged = await topFlaggedDishes(user.mess_id);
+  const activity = await auditEntries(6);
 
   return (
     <div>

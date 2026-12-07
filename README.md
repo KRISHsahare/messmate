@@ -160,28 +160,37 @@ data/messmate.db              generated on first run (git-ignored)
 
 ### Data
 
-There is no database server to configure. `lib/db.ts` opens a SQLite file at
-`data/messmate.db` using Node's built-in `node:sqlite`, with WAL journaling and
-`BEGIN IMMEDIATE` transactions so two students rating at once cannot lose each
-other's writes. The schema (messes, users, sessions, menus, menu_items, ratings,
-feedback, reports, dish_flags, audit_log, notifications, login_failures) is
-created on open; an empty database is seeded with the demo dataset.
+There is no database server to configure. With `DATABASE_URL` unset, `lib/db.ts`
+opens a SQLite file at `data/messmate.db` using Node's built-in `node:sqlite`,
+with WAL journaling and `BEGIN IMMEDIATE` transactions so two students rating at
+once cannot lose each other's writes. Set `DATABASE_URL` and the same queries run
+on Postgres through `pg` — that is how the app runs on Vercel, where the
+filesystem is read-only. The schema (messes, users, sessions, menus, menu_items,
+ratings, feedback, reports, dish_flags, audit_log, notifications,
+login_failures) is created on first use; an empty database is seeded with the
+demo dataset outside production.
 
-The schema itself lives in `lib/schema.sql` and is applied on every open (all
+The schema itself lives in `lib/schema.sql` and is applied on first use (all
 statements are `IF NOT EXISTS`), so the app and the operator scripts share one
-description of the database. In production, `DATABASE_FILE` points at a file on a
-mounted volume; in development it defaults to `data/messmate.db`.
+description of the database. It is written to be valid in both engines: no
+collations, no engine-specific types. On Vercel the file is traced into the
+server bundle by `next.config.ts`; in a container `DATABASE_FILE` points at a
+file on a mounted volume.
 
 Delete `data/messmate.db` (and any `-wal` / `-shm` files beside it) to start
-over. Everything runs through `lib/db.ts`, `lib/queries.ts` and the server
-actions, so moving to Postgres later means rewriting those SQL calls, not the
-pages.
+over. Every query goes through `lib/db.ts`, `lib/queries.ts` and the server
+actions — no page talks to a database directly.
 
 ### Deploying
 
 Production never seeds the demo accounts: an empty production database stays
 empty, and the first admin is created with `npm run bootstrap`. The demo password
 documented above exists only in development and the test suite (`lib/demo.ts`).
+
+**Vercel** is supported through Postgres: add a Postgres store (Neon), set
+`DATABASE_URL`, deploy. Every route is server-rendered, the schema is applied on
+the first request, and no volume is needed. Step-by-step in
+[DEPLOY.md](DEPLOY.md#vercel-postgres).
 
 `Dockerfile` + `render.yaml` deploy the whole app as one container with a
 persistent volume at `/data`, a health check at `/api/health` and a daily backup
@@ -234,8 +243,9 @@ and admin tables collapse into cards on phones.
 
 ## Not included
 
-Deployment is one container and one volume ([DEPLOY.md](DEPLOY.md)); the e2e
-suite covers the flows listed above, not visual regressions or load time.
+Deployment is Vercel + Postgres, or one container and one volume
+([DEPLOY.md](DEPLOY.md)); the e2e suite covers the flows listed above, not visual
+regressions or load time.
 
 Deliberately out of scope so far:
 

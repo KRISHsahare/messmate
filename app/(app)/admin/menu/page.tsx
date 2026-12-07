@@ -40,13 +40,27 @@ export default async function AdminMenuPage({
       ? params.meal
       : "lunch";
 
-  const mess = messById(user.mess_id);
-  const existing = menuFor(user.mess_id, date, meal);
-  const hidden = deletedMenus(user.mess_id);
+  const mess = await messById(user.mess_id);
+  const existing = await menuFor(user.mess_id, date, meal);
+  const hidden = await deletedMenus(user.mess_id);
 
   const schedule = Array.from({ length: 9 }, (_, index) =>
     addDays(today, index - 1),
   );
+
+  // One query per day and meal up front: the board below is a plain render.
+  const scheduleMenus = new Map<
+    string,
+    { id: string; items: string[] } | null
+  >();
+  for (const day of schedule) {
+    for (const mealType of MEAL_ORDER) {
+      scheduleMenus.set(
+        `${day}|${mealType}`,
+        await menuFor(user.mess_id, day, mealType),
+      );
+    }
+  }
 
   // Planning happens a week ahead: fill next week from the menus of this one.
   const weekStart = addDays(weekWindow(today)[0], 7);
@@ -118,7 +132,7 @@ export default async function AdminMenuPage({
 
                 <ul className="mt-2 divide-y divide-cream-200">
                   {MEAL_ORDER.map((mealType) => {
-                    const menu = menuFor(user.mess_id, day, mealType);
+                    const menu = scheduleMenus.get(`${day}|${mealType}`) ?? null;
                     const isEditing = day === date && mealType === meal;
 
                     return (

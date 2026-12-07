@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomBytes } from "node:crypto";
-import { database } from "./db";
+import { get, run } from "./db";
 import { hashPassword, verifyPassword } from "./password";
 import { userByEmail, type UserRecord } from "./queries";
 import {
@@ -37,36 +37,26 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
 
-  const row = database()
-    .prepare(
-      `SELECT u.id, u.name, u.email, u.role, u.mess_id, s.expires_at
-       FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token = ?`,
-    )
-    .get(token) as
-    | {
-        id: string;
-        name: string;
-        email: string;
-        role: Role;
-        mess_id: string;
-        expires_at: string;
-      }
-    | undefined;
+  const row = await get(
+    `SELECT u.id, u.name, u.email, u.role, u.mess_id, s.expires_at
+     FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token = ?`,
+    token,
+  );
 
   if (!row) return null;
 
-  if (new Date(row.expires_at).getTime() < Date.now()) {
-    database().prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  if (new Date(String(row.expires_at)).getTime() < Date.now()) {
+    await run("DELETE FROM sessions WHERE token = ?", token);
     return null;
   }
 
   return {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    mess_id: row.mess_id,
+    id: String(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    role: String(row.role) as Role,
+    mess_id: String(row.mess_id),
   };
 }
 
@@ -95,11 +85,14 @@ export async function startSession(userId: string): Promise<void> {
     now.getTime() + SESSION_DAYS * 24 * 60 * 60 * 1000,
   ).toISOString();
 
-  const db = database();
-  db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now.toISOString());
-  db.prepare(
+  await run("DELETE FROM sessions WHERE expires_at < ?", now.toISOString());
+  await run(
     "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-  ).run(token, userId, expiresAt, now.toISOString());
+    token,
+    userId,
+    expiresAt,
+    now.toISOString(),
+  );
 
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {
@@ -116,22 +109,22 @@ export async function endSession(): Promise<void> {
   const token = jar.get(SESSION_COOKIE)?.value;
 
   if (token) {
-    database().prepare("DELETE FROM sessions WHERE token = ?").run(token);
+    await run("DELETE FROM sessions WHERE token = ?", token);
   }
 
   jar.delete(SESSION_COOKIE);
 }
 
 /** Drops every session for a user — used when a password is reset. */
-export function revokeSessions(userId: string): void {
-  database().prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+export async function revokeSessions(userId: string): Promise<void> {
+  await run("DELETE FROM sessions WHERE user_id = ?", userId);
 }
 
-export function authenticate(
+export async function authenticate(
   email: string,
   password: string,
-): UserRecord | null {
-  const user = userByEmail(email);
+): Promise<UserRecord | null> {
+  const user = await userByEmail(email);
 
   if (!user) {
     verifyPassword(password, DUMMY_HASH);
@@ -154,34 +147,35 @@ function emailKey(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export function loginLockRemainingMs(email: string): number {
-  const row = database()
-    .prepare("SELECT count, last_at FROM login_failures WHERE email = ?")
-    .get(emailKey(email)) as { count: number; last_at: string } | undefined;
+export async function loginLockRemainingMs(email: string): Promise<number> {
+  const row = await get(
+    "SELECT count, last_at FROM login_failures WHERE email = ?",
+    emailKey(email),
+  );
 
-  return row ? lockRemainingMs(Number(row.count), row.last_at) : 0;
+  return row ? lockRemainingMs(Number(row.count), String(row.last_at)) : 0;
 }
 
-export function recordLoginFailure(email: string): void {
+export async function recordLoginFailure(email: string): Promise<void> {
   const key = emailKey(email);
   const now = new Date().toISOString();
 
-  database()
-    .prepare(
-      `INSERT INTO login_failures (email, count, last_at) VALUES (?, 1, ?)
-       ON CONFLICT(email) DO UPDATE SET
-         count = CASE WHEN last_at < ? THEN 1 ELSE count + 1 END,
-         last_at = excluded.last_at`,
-    )
-    .run(
-      key,
-      now,
-      new Date(Date.now() - LOGIN_FAILURE_WINDOW_MS).toISOString(),
-    );
+  // The table name qualifies the existing row: inside DO UPDATE an unqualified
+  // column is ambiguous in Postgres (SQLite is happy either way).
+  await run(
+    `INSERT INTO login_failures (email, count, last_at) VALUES (?, 1, ?)
+     ON CONFLICT(email) DO UPDATE SET
+       count = CASE
+         WHEN login_failures.last_at < ? THEN 1
+         ELSE login_failures.count + 1
+       END,
+       last_at = excluded.last_at`,
+    key,
+    now,
+    new Date(Date.now() - LOGIN_FAILURE_WINDOW_MS).toISOString(),
+  );
 }
 
-export function clearLoginFailures(email: string): void {
-  database()
-    .prepare("DELETE FROM login_failures WHERE email = ?")
-    .run(emailKey(email));
+export async function clearLoginFailures(email: string): Promise<void> {
+  await run("DELETE FROM login_failures WHERE email = ?", emailKey(email));
 }

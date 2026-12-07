@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Queryable } from "./db";
 import { hashPassword } from "./password";
 import { addDays, mealTimestamp, todayISO } from "./meals";
 import type { MealType, Mess } from "./types";
@@ -335,39 +335,46 @@ const DEMO_ACCOUNTS = {
  * by `lib/db.ts` on first open (development, or production with SEED_DEMO_DATA=1)
  * with a password from `lib/demo.ts` — never a hard-coded one in production.
  */
-export function seedDatabase(db: DatabaseSync, password: string): void {
+export async function seedDatabase(
+  tx: Queryable,
+  password: string,
+): Promise<void> {
   const random = seededRandom(20261207);
   const passwordHash = hashPassword(password);
   const today = todayISO();
   const createdAt = new Date().toISOString();
 
-  const insertMess = db.prepare(
+  const statement = (sql: string) => ({
+    run: (...params: (string | number | null)[]) => tx.run(sql, ...params),
+  });
+
+  const insertMess = statement(
     `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  const insertUser = db.prepare(
+  const insertUser = statement(
     `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
-  const insertMenu = db.prepare(
+  const insertMenu = statement(
     `INSERT INTO menus (id, mess_id, date, meal_type, updated_at)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const insertItem = db.prepare(
+  const insertItem = statement(
     `INSERT INTO menu_items (id, menu_id, name, position) VALUES (?, ?, ?, ?)`,
   );
-  const insertRating = db.prepare(
+  const insertRating = statement(
     `INSERT INTO ratings (id, user_id, menu_id, stars, created_at)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const insertFeedback = db.prepare(
+  const insertFeedback = statement(
     `INSERT INTO feedback (id, user_id, menu_id, comment, created_at)
      VALUES (?, ?, ?, ?, ?)`,
   );
-  const insertFlag = db.prepare(
+  const insertFlag = statement(
     `INSERT INTO dish_flags (id, user_id, item_id, created_at) VALUES (?, ?, ?, ?)`,
   );
-  const insertReport = db.prepare(
+  const insertReport = statement(
     `INSERT INTO reports (id, user_id, mess_id, category, description, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
@@ -382,10 +389,9 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
 
   const students: { id: string; mess: string }[] = [];
 
-  db.exec("BEGIN");
-  try {
+  {
     for (const seed of MESSES) {
-      insertMess.run(
+      await insertMess.run(
         seed.id,
         seed.name,
         seed.location,
@@ -396,7 +402,7 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
       );
 
       const isDemoAdmin = seed.id === "sunrise";
-      insertUser.run(
+      await insertUser.run(
         `admin-${seed.id}`,
         isDemoAdmin ? DEMO_ACCOUNTS.admin : `admin.${seed.id}@messmate.test`,
         isDemoAdmin ? "Meera Joshi" : `${seed.name.split(" ")[0]} Secretary`,
@@ -408,7 +414,7 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
 
       for (const student of seed.students) {
         const id = `user-${student.email.split("@")[0]}`;
-        insertUser.run(
+        await insertUser.run(
           id,
           student.email,
           student.name,
@@ -430,10 +436,16 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
 
         for (const mealType of MEAL_ORDER) {
           const menuId = `menu-${seed.id}-${date}-${mealType}`;
-          insertMenu.run(menuId, seed.id, date, mealType, createdAt);
-          seed.menu[mealType][dayIndex].forEach((name, index) => {
-            insertItem.run(`${menuId}-${index}`, menuId, name, index);
-          });
+          await insertMenu.run(menuId, seed.id, date, mealType, createdAt);
+          const dayDishes = seed.menu[mealType][dayIndex];
+          for (let index = 0; index < dayDishes.length; index += 1) {
+            await insertItem.run(
+              `${menuId}-${index}`,
+              menuId,
+              dayDishes[index],
+              index,
+            );
+          }
 
           // Ratings only exist for meals that have already been served.
           if (offset > 0) continue;
@@ -443,7 +455,7 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
 
             const stars = pickStars(seed.weights, random());
             const at = mealTimestamp(date, mealType, Math.floor(random() * 90));
-            insertRating.run(
+            await insertRating.run(
               `rating-${menuId}-${student.id}`,
               student.id,
               menuId,
@@ -456,7 +468,7 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
             if (stars <= 2 && random() < 0.45) {
               const dishes = seed.menu[mealType][dayIndex];
               const index = Math.floor(random() * dishes.length);
-              insertFlag.run(
+              await insertFlag.run(
                 `flag-${menuId}-${student.id}-${index}`,
                 student.id,
                 `${menuId}-${index}`,
@@ -466,7 +478,7 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
 
             if (random() < 0.16) {
               const pool = comments[stars as 1 | 2 | 3 | 4 | 5];
-              insertFeedback.run(
+              await insertFeedback.run(
                 `feedback-${menuId}-${student.id}`,
                 student.id,
                 menuId,
@@ -491,7 +503,7 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
         Date.now() - report.daysAgo * 24 * 60 * 60 * 1000,
       ).toISOString();
 
-      insertReport.run(
+      await insertReport.run(
         `report-${report.mess}-${report.daysAgo}`,
         student.id,
         report.mess,
@@ -503,9 +515,5 @@ export function seedDatabase(db: DatabaseSync, password: string): void {
       );
     }
 
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
   }
 }

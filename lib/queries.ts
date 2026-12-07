@@ -1,4 +1,4 @@
-import { database } from "./db";
+import { all, get } from "./db";
 import { MEAL_LABEL, MEAL_ORDER, addDays, todayISO } from "./meals";
 import { lockRemainingMs } from "./throttle";
 import {
@@ -30,18 +30,13 @@ import type {
  * Every page gets its data through these functions, and every one of them is a
  * parameterised SQL query — no string interpolation of user input. Components
  * never touch the database directly.
+ *
+ * They are async because the Postgres driver is; the SQL itself is engine-neutral
+ * (see `lib/db.ts`, which rewrites `?` to `$n`).
  */
 
 type Param = string | number | null;
 type Row = Record<string, unknown>;
-
-function all(sql: string, ...params: Param[]): Row[] {
-  return database().prepare(sql).all(...params) as Row[];
-}
-
-function get(sql: string, ...params: Param[]): Row | undefined {
-  return database().prepare(sql).get(...params) as Row | undefined;
-}
 
 function text(value: unknown): string {
   return value === null || value === undefined ? "" : String(value);
@@ -80,13 +75,13 @@ function toMess(row: Row): Mess {
   };
 }
 
-export function messById(id: string): Mess | null {
-  const row = get("SELECT * FROM messes WHERE id = ?", id);
+export async function messById(id: string): Promise<Mess | null> {
+  const row = await get("SELECT * FROM messes WHERE id = ?", id);
   return row ? toMess(row) : null;
 }
 
-export function allMesses(): Mess[] {
-  return all("SELECT * FROM messes ORDER BY name").map(toMess);
+export async function allMesses(): Promise<Mess[]> {
+  return (await all("SELECT * FROM messes ORDER BY name")).map(toMess);
 }
 
 /** A user row including the hash — server-side only, never sent to a page. */
@@ -99,9 +94,10 @@ export type UserRecord = {
   password_hash: string;
 };
 
-export function userByEmail(email: string): UserRecord | null {
-  const row = get(
-    "SELECT id, name, email, role, mess_id, password_hash FROM users WHERE email = ?",
+export async function userByEmail(email: string): Promise<UserRecord | null> {
+  const row = await get(
+    `SELECT id, name, email, role, mess_id, password_hash
+     FROM users WHERE lower(email) = lower(?)`,
     email.trim(),
   );
   if (!row) return null;
@@ -127,15 +123,17 @@ export type AccessAccount = {
 };
 
 /** Everyone in the mess, with the lockout state the admin can act on. */
-export function accessAccounts(messId: string): AccessAccount[] {
-  return all(
-    `SELECT u.id AS id, u.name AS name, u.email AS email, u.role AS role,
-            COALESCE(lf.count, 0) AS failures, lf.last_at AS last_at
-     FROM users u
-     LEFT JOIN login_failures lf ON lf.email = lower(u.email)
-     WHERE u.mess_id = ?
-     ORDER BY u.role, u.name`,
-    messId,
+export async function accessAccounts(messId: string): Promise<AccessAccount[]> {
+  return (
+    await all(
+      `SELECT u.id AS id, u.name AS name, u.email AS email, u.role AS role,
+              COALESCE(lf.count, 0) AS failures, lf.last_at AS last_at
+       FROM users u
+       LEFT JOIN login_failures lf ON lf.email = lower(u.email)
+       WHERE u.mess_id = ?
+       ORDER BY u.role, u.name`,
+      messId,
+    )
   ).map((row) => {
     const failures = num(row.failures);
     const lastAt = row.last_at === null ? null : text(row.last_at);
@@ -154,22 +152,29 @@ export function accessAccounts(messId: string): AccessAccount[] {
 
 export type DishItem = { id: string; name: string };
 
-function dishItemsFor(menuId: string): DishItem[] {
-  return all(
-    "SELECT id, name FROM menu_items WHERE menu_id = ? ORDER BY position",
-    menuId,
+async function dishItemsFor(menuId: string): Promise<DishItem[]> {
+  return (
+    await all(
+      "SELECT id, name FROM menu_items WHERE menu_id = ? ORDER BY position",
+      menuId,
+    )
   ).map((row) => ({ id: text(row.id), name: text(row.name) }));
 }
 
-function flaggedItemsFor(menuId: string, userId?: string): string[] {
+async function flaggedItemsFor(
+  menuId: string,
+  userId?: string,
+): Promise<string[]> {
   if (!userId) return [];
-  return all(
-    `SELECT df.item_id AS id
-     FROM dish_flags df
-     JOIN menu_items mi ON mi.id = df.item_id
-     WHERE mi.menu_id = ? AND df.user_id = ?`,
-    menuId,
-    userId,
+  return (
+    await all(
+      `SELECT df.item_id AS id
+       FROM dish_flags df
+       JOIN menu_items mi ON mi.id = df.item_id
+       WHERE mi.menu_id = ? AND df.user_id = ?`,
+      menuId,
+      userId,
+    )
   ).map((row) => text(row.id));
 }
 
@@ -184,12 +189,12 @@ export type MealView = {
   flaggedItemIds: string[];
 };
 
-export function mealViews(
+export async function mealViews(
   messId: string,
   date: string,
   userId?: string,
-): MealView[] {
-  const rows = all(
+): Promise<MealView[]> {
+  const rows = await all(
     `SELECT m.id, m.meal_type,
        (SELECT COUNT(*) FROM ratings r WHERE r.menu_id = m.id) AS rating_count,
        (SELECT AVG(r.stars) FROM ratings r WHERE r.menu_id = m.id) AS average,
@@ -202,28 +207,30 @@ export function mealViews(
     date,
   );
 
-  return rows.map((row) => {
-    const id = text(row.id);
-    const averageStars = nullableNumber(row.average);
+  return Promise.all(
+    rows.map(async (row) => {
+      const id = text(row.id);
+      const averageStars = nullableNumber(row.average);
 
-    return {
-      menuId: id,
-      mealType: text(row.meal_type) as MealType,
-      averageStars,
-      ratingCount: num(row.rating_count),
-      myRating: nullableNumber(row.mine),
-      needsAttention: needsAttention(averageStars),
-      dishes: dishItemsFor(id),
-      flaggedItemIds: flaggedItemsFor(id, userId),
-    };
-  });
+      return {
+        menuId: id,
+        mealType: text(row.meal_type) as MealType,
+        averageStars,
+        ratingCount: num(row.rating_count),
+        myRating: nullableNumber(row.mine),
+        needsAttention: needsAttention(averageStars),
+        dishes: await dishItemsFor(id),
+        flaggedItemIds: await flaggedItemsFor(id, userId),
+      };
+    }),
+  );
 }
 
-export function todayMeals(
+export async function todayMeals(
   messId: string,
   date = todayISO(),
-): { mealType: MealType; items: string[] }[] {
-  const rows = all(
+): Promise<{ mealType: MealType; items: string[] }[]> {
+  const rows = await all(
     `SELECT m.id, m.meal_type FROM menus m
      WHERE m.mess_id = ? AND m.date = ? AND m.deleted_at IS NULL
      ORDER BY ${MEAL_SORT}`,
@@ -231,10 +238,12 @@ export function todayMeals(
     date,
   );
 
-  return rows.map((row) => ({
-    mealType: text(row.meal_type) as MealType,
-    items: dishItemsFor(text(row.id)).map((item) => item.name),
-  }));
+  return Promise.all(
+    rows.map(async (row) => ({
+      mealType: text(row.meal_type) as MealType,
+      items: (await dishItemsFor(text(row.id))).map((item) => item.name),
+    })),
+  );
 }
 
 export type MessStats = {
@@ -244,8 +253,8 @@ export type MessStats = {
   mealCount: number;
 };
 
-export function statsForMess(messId: string): MessStats {
-  const row = get(
+export async function statsForMess(messId: string): Promise<MessStats> {
+  const row = await get(
     `SELECT
        (SELECT AVG(r.stars) FROM ratings r
           JOIN menus m ON m.id = r.menu_id
@@ -280,26 +289,31 @@ export type MessSummary = {
 
 export type DirectorySort = "rating" | "price" | "name";
 
-export function messDirectory(options?: {
+export async function messDirectory(options?: {
   search?: string;
   sort?: DirectorySort;
-}): MessSummary[] {
+}): Promise<MessSummary[]> {
   const search = options?.search?.trim().toLowerCase() ?? "";
   const sort = options?.sort ?? "rating";
 
-  const rows: MessSummary[] = all("SELECT * FROM messes")
+  const messes = (await all("SELECT * FROM messes"))
     .map(toMess)
     .filter((mess) => {
       if (!search) return true;
       return `${mess.name} ${mess.location} ${mess.tagline}`
         .toLowerCase()
         .includes(search);
-    })
-    .map((mess) => ({
+    });
+
+  const rows: MessSummary[] = [];
+
+  for (const mess of messes) {
+    rows.push({
       mess,
-      stats: statsForMess(mess.id),
-      today: todayMeals(mess.id),
-    }));
+      stats: await statsForMess(mess.id),
+      today: await todayMeals(mess.id),
+    });
+  }
 
   if (sort === "price") {
     return rows.sort((a, b) => a.mess.price_per_meal - b.mess.price_per_meal);
@@ -343,14 +357,14 @@ export type MessDetail = {
   reviews: PublicReview[];
 };
 
-export function messDetail(messId: string): MessDetail | null {
-  const mess = messById(messId);
+export async function messDetail(messId: string): Promise<MessDetail | null> {
+  const mess = await messById(messId);
   if (!mess) return null;
 
   const today = todayISO();
   const windowStart = addDays(today, -29);
 
-  const distributionRows = all(
+  const distributionRows = await all(
     `SELECT m.meal_type AS meal_type, r.stars AS stars, COUNT(*) AS total
      FROM ratings r
      JOIN menus m ON m.id = r.menu_id
@@ -395,7 +409,7 @@ export function messDetail(messId: string): MessDetail | null {
     };
   });
 
-  const reviewRows = all(
+  const reviewRows = await all(
     `SELECT f.id AS id, f.comment AS comment, f.created_at AS created_at,
             m.meal_type AS meal_type, m.date AS menu_date, u.name AS author,
             (SELECT r.stars FROM ratings r
@@ -421,7 +435,7 @@ export function messDetail(messId: string): MessDetail | null {
   }));
 
   const upcomingDates = [1, 2, 3].map((offset) => addDays(today, offset));
-  const upcomingRows = all(
+  const upcomingRows = await all(
     `SELECT date, meal_type FROM menus
      WHERE mess_id = ? AND deleted_at IS NULL AND date IN (?, ?, ?)`,
     messId,
@@ -432,8 +446,8 @@ export function messDetail(messId: string): MessDetail | null {
 
   return {
     mess,
-    stats: statsForMess(messId),
-    today: todayMeals(messId),
+    stats: await statsForMess(messId),
+    today: await todayMeals(messId),
     upcoming: upcomingDates.map((date) => ({
       date,
       items: upcomingRows
@@ -457,19 +471,21 @@ export type FeedbackRow = {
   hidden: boolean;
 };
 
-export function feedbackRows(messId: string): FeedbackRow[] {
-  return all(
-    `SELECT f.id AS id, f.comment AS comment, f.hidden AS hidden,
-            f.created_at AS created_at, u.name AS student,
-            m.meal_type AS meal_type, m.date AS menu_date,
-            (SELECT r.stars FROM ratings r
-              WHERE r.user_id = f.user_id AND r.menu_id = f.menu_id) AS stars
-     FROM feedback f
-     JOIN menus m ON m.id = f.menu_id
-     JOIN users u ON u.id = f.user_id
-     WHERE m.mess_id = ? AND m.deleted_at IS NULL
-     ORDER BY f.created_at DESC`,
-    messId,
+export async function feedbackRows(messId: string): Promise<FeedbackRow[]> {
+  return (
+    await all(
+      `SELECT f.id AS id, f.comment AS comment, f.hidden AS hidden,
+              f.created_at AS created_at, u.name AS student,
+              m.meal_type AS meal_type, m.date AS menu_date,
+              (SELECT r.stars FROM ratings r
+                WHERE r.user_id = f.user_id AND r.menu_id = f.menu_id) AS stars
+       FROM feedback f
+       JOIN menus m ON m.id = f.menu_id
+       JOIN users u ON u.id = f.user_id
+       WHERE m.mess_id = ? AND m.deleted_at IS NULL
+       ORDER BY f.created_at DESC`,
+      messId,
+    )
   ).map((row) => ({
     id: text(row.id),
     comment: text(row.comment),
@@ -540,19 +556,21 @@ export function filterAndSortFeedback(
 
 export type ReportRow = Report & { studentName: string };
 
-export function reportsFor(
+export async function reportsFor(
   messId: string,
   filter?: { status?: ReportStatus | "all"; category?: ReportCategory | "all" },
-): ReportRow[] {
+): Promise<ReportRow[]> {
   const status = filter?.status ?? "all";
   const category = filter?.category ?? "all";
 
-  return all(
-    `SELECT r.*, u.name AS student
-     FROM reports r JOIN users u ON u.id = r.user_id
-     WHERE r.mess_id = ?
-     ORDER BY r.created_at DESC`,
-    messId,
+  return (
+    await all(
+      `SELECT r.*, u.name AS student
+       FROM reports r JOIN users u ON u.id = r.user_id
+       WHERE r.mess_id = ?
+       ORDER BY r.created_at DESC`,
+      messId,
+    )
   )
     .map((row) => ({
       id: text(row.id),
@@ -569,8 +587,8 @@ export function reportsFor(
     .filter((report) => category === "all" || report.category === category);
 }
 
-export function openReportCount(messId: string): number {
-  const row = get(
+export async function openReportCount(messId: string): Promise<number> {
+  const row = await get(
     "SELECT COUNT(*) AS total FROM reports WHERE mess_id = ? AND status = 'open'",
     messId,
   );
@@ -584,19 +602,24 @@ export function openReportCount(messId: string): number {
  */
 export type ReportGroup = { category: ReportCategory; day: string; total: number };
 
-export function reportGroups(messId: string, days = 7): ReportGroup[] {
+export async function reportGroups(
+  messId: string,
+  days = 7,
+): Promise<ReportGroup[]> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
-  return all(
-    `SELECT category, substr(created_at, 1, 10) AS day, COUNT(*) AS total
-     FROM reports
-     WHERE mess_id = ? AND created_at >= ? AND status != 'resolved'
-     GROUP BY category, day
-     HAVING COUNT(*) > 1
-     ORDER BY day DESC, total DESC
-     LIMIT 6`,
-    messId,
-    since,
+  return (
+    await all(
+      `SELECT category, substr(created_at, 1, 10) AS day, COUNT(*) AS total
+       FROM reports
+       WHERE mess_id = ? AND created_at >= ? AND status != 'resolved'
+       GROUP BY category, day
+       HAVING COUNT(*) > 1
+       ORDER BY day DESC, total DESC
+       LIMIT 6`,
+      messId,
+      since,
+    )
   ).map((row) => ({
     category: text(row.category) as ReportCategory,
     day: text(row.day),
@@ -616,16 +639,18 @@ export type AdminOverview = {
   recent: FeedbackRow[];
 };
 
-export function adminOverview(messId: string): AdminOverview {
+export async function adminOverview(messId: string): Promise<AdminOverview> {
   const today = todayISO();
 
-  const ratedMeals: RatedMeal[] = all(
-    `SELECT m.id AS menu_id, m.date AS date, m.meal_type AS meal_type,
-            AVG(r.stars) AS average, COUNT(r.id) AS total
-     FROM menus m JOIN ratings r ON r.menu_id = m.id
-     WHERE m.mess_id = ? AND m.deleted_at IS NULL
-     GROUP BY m.id`,
-    messId,
+  const ratedMeals: RatedMeal[] = (
+    await all(
+      `SELECT m.id AS menu_id, m.date AS date, m.meal_type AS meal_type,
+              AVG(r.stars) AS average, COUNT(r.id) AS total
+       FROM menus m JOIN ratings r ON r.menu_id = m.id
+       WHERE m.mess_id = ? AND m.deleted_at IS NULL
+       GROUP BY m.id`,
+      messId,
+    )
   ).map((row) => ({
     menuId: text(row.menu_id),
     date: text(row.date),
@@ -661,11 +686,13 @@ export function adminOverview(messId: string): AdminOverview {
     .slice(0, 6);
 
   const feedbackTotal = num(
-    get(
-      `SELECT COUNT(*) AS total FROM feedback f
-       JOIN menus m ON m.id = f.menu_id
-       WHERE m.mess_id = ? AND m.deleted_at IS NULL`,
-      messId,
+    (
+      await get(
+        `SELECT COUNT(*) AS total FROM feedback f
+         JOIN menus m ON m.id = f.menu_id
+         WHERE m.mess_id = ? AND m.deleted_at IS NULL`,
+        messId,
+      )
     )?.total,
   );
 
@@ -674,35 +701,37 @@ export function adminOverview(messId: string): AdminOverview {
     week: summarize(weekFrom, weekTo),
     month: summarize(monthFrom, monthTo),
     feedbackTotal,
-    openReports: openReportCount(messId),
+    openReports: await openReportCount(messId),
     trend: buildTrendSeries(ratedMeals, dates),
     comparison: buildMealComparison(ratedMeals, MEAL_LABEL),
     attention,
-    recent: feedbackRows(messId).slice(0, 6),
+    recent: (await feedbackRows(messId)).slice(0, 6),
   };
 }
 
 export type DishFlagSummary = { name: string; flags: number };
 
 /** Which dishes keep getting flagged, so the admin knows what to change. */
-export function topFlaggedDishes(
+export async function topFlaggedDishes(
   messId: string,
   days = 30,
-): DishFlagSummary[] {
+): Promise<DishFlagSummary[]> {
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
-  return all(
-    `SELECT MIN(mi.name) AS name, COUNT(*) AS flags
-     FROM dish_flags df
-     JOIN menu_items mi ON mi.id = df.item_id
-     JOIN menus m ON m.id = mi.menu_id
-     WHERE m.mess_id = ? AND m.deleted_at IS NULL AND df.created_at >= ?
-     GROUP BY lower(trim(mi.name))
-     HAVING COUNT(*) > 1
-     ORDER BY flags DESC, name ASC
-     LIMIT 5`,
-    messId,
-    since,
+  return (
+    await all(
+      `SELECT MIN(mi.name) AS name, COUNT(*) AS flags
+       FROM dish_flags df
+       JOIN menu_items mi ON mi.id = df.item_id
+       JOIN menus m ON m.id = mi.menu_id
+       WHERE m.mess_id = ? AND m.deleted_at IS NULL AND df.created_at >= ?
+       GROUP BY lower(trim(mi.name))
+       HAVING COUNT(*) > 1
+       ORDER BY flags DESC, name ASC
+       LIMIT 5`,
+      messId,
+      since,
+    )
   ).map((row) => ({ name: text(row.name), flags: num(row.flags) }));
 }
 
@@ -714,10 +743,9 @@ export type AuditEntry = {
   createdAt: string;
 };
 
-export function auditEntries(limit = 6): AuditEntry[] {
-  return all(
-    "SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?",
-    limit,
+export async function auditEntries(limit = 6): Promise<AuditEntry[]> {
+  return (
+    await all("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?", limit)
   ).map((row) => ({
     id: text(row.id),
     actorName: text(row.actor_name),
@@ -736,11 +764,13 @@ export type Notification = {
   createdAt: string;
 };
 
-export function notificationsFor(userId: string): Notification[] {
-  return all(
-    `SELECT * FROM notifications WHERE user_id = ?
-     ORDER BY created_at DESC LIMIT 30`,
-    userId,
+export async function notificationsFor(userId: string): Promise<Notification[]> {
+  return (
+    await all(
+      `SELECT * FROM notifications WHERE user_id = ?
+       ORDER BY created_at DESC LIMIT 30`,
+      userId,
+    )
   ).map((row) => ({
     id: text(row.id),
     title: text(row.title),
@@ -751,8 +781,10 @@ export function notificationsFor(userId: string): Notification[] {
   }));
 }
 
-export function unreadNotificationCount(userId: string): number {
-  const row = get(
+export async function unreadNotificationCount(
+  userId: string,
+): Promise<number> {
+  const row = await get(
     "SELECT COUNT(*) AS total FROM notifications WHERE user_id = ? AND read_at IS NULL",
     userId,
   );
@@ -761,19 +793,21 @@ export function unreadNotificationCount(userId: string): number {
 
 export type MyFeedbackRow = FeedbackRow & { messName: string };
 
-export function myFeedback(userId: string): MyFeedbackRow[] {
-  return all(
-    `SELECT f.id AS id, f.comment AS comment, f.hidden AS hidden,
-            f.created_at AS created_at, m.meal_type AS meal_type,
-            m.date AS menu_date, me.name AS mess_name,
-            (SELECT r.stars FROM ratings r
-              WHERE r.user_id = f.user_id AND r.menu_id = f.menu_id) AS stars
-     FROM feedback f
-     JOIN menus m ON m.id = f.menu_id
-     JOIN messes me ON me.id = m.mess_id
-     WHERE f.user_id = ? AND m.deleted_at IS NULL
-     ORDER BY f.created_at DESC`,
-    userId,
+export async function myFeedback(userId: string): Promise<MyFeedbackRow[]> {
+  return (
+    await all(
+      `SELECT f.id AS id, f.comment AS comment, f.hidden AS hidden,
+              f.created_at AS created_at, m.meal_type AS meal_type,
+              m.date AS menu_date, me.name AS mess_name,
+              (SELECT r.stars FROM ratings r
+                WHERE r.user_id = f.user_id AND r.menu_id = f.menu_id) AS stars
+       FROM feedback f
+       JOIN menus m ON m.id = f.menu_id
+       JOIN messes me ON me.id = m.mess_id
+       WHERE f.user_id = ? AND m.deleted_at IS NULL
+       ORDER BY f.created_at DESC`,
+      userId,
+    )
   ).map((row) => ({
     id: text(row.id),
     comment: text(row.comment),
@@ -787,10 +821,12 @@ export function myFeedback(userId: string): MyFeedbackRow[] {
   }));
 }
 
-export function myReports(userId: string): Report[] {
-  return all(
-    "SELECT * FROM reports WHERE user_id = ? ORDER BY created_at DESC",
-    userId,
+export async function myReports(userId: string): Promise<Report[]> {
+  return (
+    await all(
+      "SELECT * FROM reports WHERE user_id = ? ORDER BY created_at DESC",
+      userId,
+    )
   ).map((row) => ({
     id: text(row.id),
     user_id: text(row.user_id),
@@ -803,12 +839,12 @@ export function myReports(userId: string): Report[] {
   }));
 }
 
-export function menuFor(
+export async function menuFor(
   messId: string,
   date: string,
   mealType: MealType,
-): Menu | null {
-  const row = get(
+): Promise<Menu | null> {
+  const row = await get(
     `SELECT * FROM menus
      WHERE mess_id = ? AND date = ? AND meal_type = ? AND deleted_at IS NULL`,
     messId,
@@ -822,7 +858,7 @@ export function menuFor(
     mess_id: text(row.mess_id),
     date: text(row.date),
     meal_type: text(row.meal_type) as MealType,
-    items: dishItemsFor(text(row.id)).map((item) => item.name),
+    items: (await dishItemsFor(text(row.id))).map((item) => item.name),
   };
 }
 
@@ -835,17 +871,22 @@ export type DeletedMenu = {
 };
 
 /** Hidden meals the admin can bring back, newest first. */
-export function deletedMenus(messId: string, limit = 5): DeletedMenu[] {
-  return all(
-    `SELECT m.id AS id, m.date AS date, m.meal_type AS meal_type,
-            m.deleted_at AS deleted_at,
-            (SELECT COUNT(*) FROM menu_items mi WHERE mi.menu_id = m.id) AS dishes
-     FROM menus m
-     WHERE m.mess_id = ? AND m.deleted_at IS NOT NULL
-     ORDER BY m.deleted_at DESC
-     LIMIT ?`,
-    messId,
-    limit,
+export async function deletedMenus(
+  messId: string,
+  limit = 5,
+): Promise<DeletedMenu[]> {
+  return (
+    await all(
+      `SELECT m.id AS id, m.date AS date, m.meal_type AS meal_type,
+              m.deleted_at AS deleted_at,
+              (SELECT COUNT(*) FROM menu_items mi WHERE mi.menu_id = m.id) AS dishes
+       FROM menus m
+       WHERE m.mess_id = ? AND m.deleted_at IS NOT NULL
+       ORDER BY m.deleted_at DESC
+       LIMIT ?`,
+      messId,
+      limit,
+    )
   ).map((row) => ({
     id: text(row.id),
     date: text(row.date),
@@ -856,8 +897,11 @@ export function deletedMenus(messId: string, limit = 5): DeletedMenu[] {
 }
 
 /** The student's own comment on a meal, shown back in its comment box. */
-export function myCommentFor(menuId: string, userId: string): string | null {
-  const row = get(
+export async function myCommentFor(
+  menuId: string,
+  userId: string,
+): Promise<string | null> {
+  const row = await get(
     "SELECT comment FROM feedback WHERE menu_id = ? AND user_id = ?",
     menuId,
     userId,

@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Report a problem" };
 
 export default async function ReportPage() {
   const user = await requireStudent();
-  const reports = myReports(user.id);
+  const reports = await myReports(user.id);
 
   return (
     <div>

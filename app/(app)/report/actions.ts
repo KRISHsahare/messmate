@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireStudent } from "@/lib/auth";
-import { database, newId } from "@/lib/db";
+import { get, newId, run } from "@/lib/db";
 import { isReportCategory, LIMITS } from "@/lib/validation";
 
 export type ReportState = { ok?: boolean; error?: string } | null;
@@ -27,16 +27,13 @@ export async function createReport(
     return { error: `Keep it under ${LIMITS.report} characters.` };
   }
 
-  const db = database();
-  const recent = db
-    .prepare(
-      "SELECT COUNT(*) AS total FROM reports WHERE user_id = ? AND created_at >= ?",
-    )
-    .get(user.id, new Date(Date.now() - 60 * 60 * 1000).toISOString()) as {
-    total: number;
-  };
+  const recent = await get(
+    "SELECT COUNT(*) AS total FROM reports WHERE user_id = ? AND created_at >= ?",
+    user.id,
+    new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+  );
 
-  if (Number(recent.total) >= 3) {
+  if (Number(recent?.total ?? 0) >= 3) {
     return {
       error:
         "You have filed three reports in the last hour — the secretary is on it.",
@@ -44,10 +41,9 @@ export async function createReport(
   }
 
   const timestamp = new Date().toISOString();
-  db.prepare(
+  await run(
     `INSERT INTO reports (id, user_id, mess_id, category, description, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'open', ?, ?)`,
-  ).run(
     newId("report"),
     user.id,
     user.mess_id,

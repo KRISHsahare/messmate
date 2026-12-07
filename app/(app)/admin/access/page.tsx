@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Access" };
 
 export default async function AdminAccessPage() {
   const user = await requireAdmin();
-  const accounts = accessAccounts(user.mess_id);
+  const accounts = await accessAccounts(user.mess_id);
   const students = accounts.filter((account) => account.role === "student");
   const locked = accounts.filter((account) => account.lockedForMs > 0);
 

@@ -14,13 +14,18 @@
  * Without --password one is generated and printed once. Pass --force to reset
  * the password of an existing admin (or promote an existing account).
  *
- * Honors DATABASE_FILE, so it works against a mounted volume:
+ * It talks to whichever database the app uses:
+ *
+ *   DATABASE_URL=postgres://…  npm run bootstrap -- --email you@hostel.edu
  *   DATABASE_FILE=/data/messmate.db npm run bootstrap -- --email you@hostel.edu
+ *
+ * On Vercel, copy the connection string from the project's environment
+ * variables, run this once from your machine, then redeploy — nothing else is
+ * needed to sign in.
  */
 import { randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 const KEY_LENGTH = 64;
 const MIN_PASSWORD = 8;
@@ -55,10 +60,19 @@ if (has("help") || has("h")) {
       "  --address <text>      full address",
       "  --price <number>      price per meal, in rupees",
       "  --force               reset the existing admin's password instead of refusing",
+      "",
+      "Database: DATABASE_URL (Postgres) or DATABASE_FILE (SQLite).",
     ].join("\n"),
   );
   process.exit(0);
 }
+
+const databaseUrl = (
+  process.env.DATABASE_URL ??
+  process.env.POSTGRES_URL ??
+  ""
+).trim();
+const usePostgres = databaseUrl !== "";
 
 const file =
   process.env.DATABASE_FILE ??
@@ -97,82 +111,163 @@ if (!Number.isFinite(price) || price <= 0) fail("--price must be a positive numb
 
 const schemaFile = path.join(process.cwd(), "lib", "schema.sql");
 if (!fs.existsSync(schemaFile)) fail(`Cannot find ${schemaFile}. Run from the project root.`);
+const schema = fs.readFileSync(schemaFile, "utf8");
 
-fs.mkdirSync(path.dirname(file), { recursive: true });
+/**
+ * One small surface over both engines: `?` placeholders everywhere, rewritten to
+ * `$n` for Postgres, exactly like `lib/db.ts` does for the app.
+ */
+async function connect() {
+  if (usePostgres) {
+    const { Pool } = await import("pg");
+    const local = /localhost|127\.0\.0\.1|::1|host\.docker\.internal/.test(databaseUrl);
+    const pool = new Pool({
+      connectionString: databaseUrl,
+      max: 1,
+      ssl: local || /sslmode=disable/i.test(databaseUrl)
+        ? undefined
+        : { rejectUnauthorized: false },
+    });
+    const client = await pool.connect();
+    let index = 0;
 
-const db = new DatabaseSync(file);
-db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-db.exec(fs.readFileSync(schemaFile, "utf8"));
+    const statement = (sql) => {
+      index = 0;
+      return sql.replace(/\?/g, () => `$${++index}`);
+    };
 
-const force = has("force");
-const existingAdmin = db
-  .prepare("SELECT id, email, mess_id FROM users WHERE role = 'admin' LIMIT 1")
-  .get();
+    await client.query(schema);
 
-if (existingAdmin && !force) {
-  console.error(
-    `[bootstrap] An admin already exists: ${existingAdmin.email} (mess ${existingAdmin.mess_id}).`,
-  );
-  console.error(
-    "[bootstrap] Use `npm run access -- --email <that address> --password '<new>'` to reset it,",
-  );
-  console.error("[bootstrap] or add --force here to reset it with this run's password.");
-  process.exit(1);
-}
-
-const now = new Date().toISOString();
-const passwordHash = hashPassword(password);
-const existingUser = db
-  .prepare("SELECT id, role FROM users WHERE email = ? COLLATE NOCASE")
-  .get(email);
-
-db.exec("BEGIN IMMEDIATE");
-try {
-  db.prepare(
-    `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
-     VALUES (?, ?, ?, ?, ?, ?, 'orange')
-     ON CONFLICT(id) DO NOTHING`,
-  ).run(messId, messName, location, address, Math.round(price * 100) / 100, tagline);
-
-  if (existingUser) {
-    db.prepare(
-      "UPDATE users SET role = 'admin', mess_id = ?, password_hash = ?, name = ? WHERE id = ?",
-    ).run(messId, passwordHash, name, existingUser.id);
-  } else {
-    db.prepare(
-      `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
-       VALUES (?, ?, ?, 'admin', ?, ?, ?)`,
-    ).run(`user-${randomBytes(6).toString("hex")}`, email, name, messId, passwordHash, now);
+    return {
+      label: databaseUrl.replace(/:[^:@/]+@/, ":****@"),
+      all: async (sql, ...params) => (await client.query(statement(sql), params)).rows,
+      get: async (sql, ...params) => (await client.query(statement(sql), params)).rows[0],
+      run: async (sql, ...params) => {
+        await client.query(statement(sql), params);
+      },
+      exec: async (sql) => {
+        await client.query(sql);
+      },
+      close: async () => {
+        client.release();
+        await pool.end();
+      },
+    };
   }
 
-  db.prepare(
-    `INSERT INTO audit_log (id, actor_id, actor_name, action, summary, created_at)
-     VALUES (?, NULL, ?, 'user.bootstrap', ?, ?)`,
-  ).run(
-    `audit-${randomBytes(6).toString("hex")}`,
-    "bootstrap script",
-    existingUser ? `Reset admin access for ${email}` : `Created the first admin ${email}`,
-    now,
-  );
+  const builtin = process.getBuiltinModule;
+  if (!builtin) fail("This Node runtime cannot open SQLite. Set DATABASE_URL instead.");
+  const { DatabaseSync } = builtin("node:sqlite");
 
-  db.exec("COMMIT");
-} catch (error) {
-  db.exec("ROLLBACK");
-  fail(error.message);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  db.exec(schema);
+
+  return {
+    label: file,
+    all: async (sql, ...params) => db.prepare(sql).all(...params),
+    get: async (sql, ...params) => db.prepare(sql).get(...params),
+    run: async (sql, ...params) => {
+      db.prepare(sql).run(...params);
+    },
+    exec: async (sql) => db.exec(sql),
+    close: async () => db.close(),
+  };
 }
 
-const counts = db
-  .prepare("SELECT (SELECT COUNT(*) FROM messes) AS messes, (SELECT COUNT(*) FROM users) AS users")
-  .get();
-db.close();
+const db = await connect();
+const force = has("force");
 
-console.log("[bootstrap] Done.");
-console.log(`  database: ${file}`);
-console.log(`  mess:     ${messName} (${messId})`);
-console.log(`  admin:    ${email}`);
-console.log(
-  suppliedPassword === null
-    ? `  password: ${password}   <-- shown once, store it now`
-    : "  password: (as supplied)",
-);
-console.log(`  totals:   ${counts.messes} mess(es), ${counts.users} account(s)`);
+try {
+  const existingAdmin = await db.get(
+    "SELECT id, email, mess_id FROM users WHERE role = 'admin' LIMIT 1",
+  );
+
+  if (existingAdmin && !force) {
+    console.error(
+      `[bootstrap] An admin already exists: ${existingAdmin.email} (mess ${existingAdmin.mess_id}).`,
+    );
+    console.error(
+      "[bootstrap] Use `npm run access -- --email <that address> --password '<new>'` to reset it,",
+    );
+    console.error("[bootstrap] or add --force here to reset it with this run's password.");
+    process.exit(1);
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = hashPassword(password);
+  const existingUser = await db.get(
+    "SELECT id, role FROM users WHERE lower(email) = lower(?)",
+    email,
+  );
+
+  await db.exec("BEGIN");
+  try {
+    await db.run(
+      `INSERT INTO messes (id, name, location, address, price_per_meal, tagline, accent)
+       VALUES (?, ?, ?, ?, ?, ?, 'orange')
+       ON CONFLICT(id) DO NOTHING`,
+      messId,
+      messName,
+      location,
+      address,
+      Math.round(price * 100) / 100,
+      tagline,
+    );
+
+    if (existingUser) {
+      await db.run(
+        "UPDATE users SET role = 'admin', mess_id = ?, password_hash = ?, name = ? WHERE id = ?",
+        messId,
+        passwordHash,
+        name,
+        existingUser.id,
+      );
+    } else {
+      await db.run(
+        `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
+         VALUES (?, ?, ?, 'admin', ?, ?, ?)`,
+        `user-${randomBytes(6).toString("hex")}`,
+        email,
+        name,
+        messId,
+        passwordHash,
+        now,
+      );
+    }
+
+    await db.run(
+      `INSERT INTO audit_log (id, actor_id, actor_name, action, summary, created_at)
+       VALUES (?, NULL, ?, 'user.bootstrap', ?, ?)`,
+      `audit-${randomBytes(6).toString("hex")}`,
+      "bootstrap script",
+      existingUser ? `Reset admin access for ${email}` : `Created the first admin ${email}`,
+      now,
+    );
+
+    await db.exec("COMMIT");
+  } catch (error) {
+    await db.exec("ROLLBACK");
+    throw error;
+  }
+
+  const counts = await db.get(
+    "SELECT (SELECT COUNT(*) FROM messes) AS messes, (SELECT COUNT(*) FROM users) AS users",
+  );
+
+  console.log("[bootstrap] Done.");
+  console.log(`  database: ${db.label}`);
+  console.log(`  mess:     ${messName} (${messId})`);
+  console.log(`  admin:    ${email}`);
+  console.log(
+    suppliedPassword === null
+      ? `  password: ${password}   <-- shown once, store it now`
+      : "  password: (as supplied)",
+  );
+  console.log(`  totals:   ${counts.messes} mess(es), ${counts.users} account(s)`);
+} catch (error) {
+  fail(error.message);
+} finally {
+  await db.close();
+}

@@ -17,7 +17,7 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const user = await requireAdmin();
-  const mess = messById(user.mess_id);
+  const mess = await messById(user.mess_id);
 
   return (
     <div>

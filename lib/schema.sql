@@ -1,13 +1,18 @@
 -- MESSMATE schema. Applied on every open (all statements are IF NOT EXISTS),
 -- and by `npm run bootstrap` when the database has never been created.
--- Kept as SQL so the app and the operator scripts share one source of truth.
+--
+-- One file, two engines: the app runs on SQLite locally and on Postgres in
+-- production (Vercel), so every statement here has to be valid in both. That
+-- means no `COLLATE NOCASE` (Postgres has no such collation), no `AUTOINCREMENT`
+-- and no engine-specific types. Email uniqueness is case-insensitive through the
+-- `lower(email)` index instead, and both engines accept that expression index.
 
 CREATE TABLE IF NOT EXISTS messes (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   location TEXT NOT NULL,
   address TEXT NOT NULL,
-  price_per_meal REAL NOT NULL,
+  price_per_meal DOUBLE PRECISION NOT NULL,
   tagline TEXT NOT NULL,
   accent TEXT NOT NULL
 );
@@ -21,7 +26,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NOCASE);
+CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(lower(email));
 CREATE INDEX IF NOT EXISTS users_mess ON users(mess_id);
 
 CREATE TABLE IF NOT EXISTS sessions (

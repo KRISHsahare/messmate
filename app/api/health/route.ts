@@ -1,4 +1,4 @@
-import { database } from "@/lib/db";
+import { get } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -8,9 +8,9 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
-    const row = database().prepare("SELECT 1 AS ok").get() as { ok: number };
+    const row = await get("SELECT 1 AS ok");
     return Response.json(
-      { ok: row?.ok === 1 },
+      { ok: Number(row?.ok) === 1 },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

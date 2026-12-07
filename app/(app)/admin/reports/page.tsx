@@ -37,9 +37,9 @@ export default async function AdminReportsPage({
       ? params.category
       : "all";
 
-  const rows = reportsFor(user.mess_id, { status, category });
-  const all = reportsFor(user.mess_id);
-  const groups = reportGroups(user.mess_id);
+  const rows = await reportsFor(user.mess_id, { status, category });
+  const all = await reportsFor(user.mess_id);
+  const groups = await reportGroups(user.mess_id);
 
   const counts: Record<ReportStatus, number> = {
     open: all.filter((row) => row.status === "open").length,

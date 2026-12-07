@@ -1,10 +1,88 @@
 # Deploying MESSMATE
 
-This is the SQLite build: one Next.js container, one database file, one persistent
-volume. The `Dockerfile` and `render.yaml` in the repo are the tested path; Fly.io
-notes are at the end.
+One app, two storage options. `lib/db.ts` picks one from the environment, and the
+SQL is written once for both (see `lib/schema.sql`).
 
-## Three rules before you start
+| Where | Storage | Configuration |
+| --- | --- | --- |
+| Vercel (or any serverless host) | Postgres | `DATABASE_URL` — nothing else |
+| Docker, Render, Fly, Railway | SQLite on a mounted volume | `DATABASE_FILE` |
+| Local development, e2e tests | SQLite file in `./data` | none |
+
+No `DATABASE_URL` means SQLite, so the container path keeps working exactly as it
+did.
+
+## Vercel (Postgres)
+
+The read-only filesystem is the reason Vercel needs Postgres: a SQLite file cannot
+be written there, and `/tmp` is per-instance and thrown away. Everything else is
+a normal Next.js deployment.
+
+**1. Create the database.** Vercel dashboard → your project → **Storage** →
+**Create** → Postgres (Neon), or bring your own from Neon/Supabase/Prisma Postgres.
+Copy the connection string (it starts `postgres://`, and for Neon you want the
+**pooled** host).
+
+**2. Import the repo.** Either **Add New → Project** in the dashboard and pick the
+GitHub repo, or from your machine:
+
+```bash
+npx vercel link      # links this folder to the project
+```
+
+Framework is detected as Next.js; leave the build settings alone. The repo's
+`engines` field asks for Node 24.x, which Vercel honours.
+
+**3. Set the environment variable** for Production, Preview and Development:
+
+```bash
+npx vercel env add DATABASE_URL production
+# paste the postgres:// string when prompted, then repeat for preview and development
+```
+
+Or paste it in **Settings → Environment Variables**. Nothing else is required: no
+volume, no `DATABASE_FILE`, no cron.
+
+**4. Deploy.**
+
+```bash
+npx vercel --prod
+```
+
+or push to the production branch. The first request applies the schema (it is
+idempotent, and guarded by a Postgres advisory lock so concurrent cold starts do
+not race) and then serves an empty database — production never seeds demo data.
+
+**5. Create the first admin**, from your machine, against the same database:
+
+```bash
+DATABASE_URL='postgres://…' npm run bootstrap -- --email you@hostel.edu \
+  --mess "Sunrise Hostel Mess" --location "Warje, Pune" --price 62
+```
+
+It prints the generated password once. Sign in at `https://<project>.vercel.app/login`
+and add students from `/admin/access`. `--force` on that command is the way back in
+if you lose the admin password (`npm run access` only works on the SQLite build,
+because it opens the file directly).
+
+**6. Check it.**
+
+```bash
+curl -s https://<project>.vercel.app/api/health     # {"ok":true}
+```
+
+Notes for this path:
+
+* **Sessions** live in the database, so every instance agrees and a redeploy does
+  not sign anyone out.
+* **Backups** are the provider's job: Neon keeps point-in-time history, and
+  `pg_dump "$DATABASE_URL" > messmate-$(date +%F).sql` works from anywhere.
+* **Pooling**: the app opens at most 3 connections per instance (`PG_POOL_MAX`).
+  Use a pooled connection string for serverless.
+* **Scale**: Postgres has multiple writers, so autoscaling is safe here — the
+  single-writer rule below applies to SQLite only.
+
+## Three rules before you start (SQLite build)
 
 1. **One instance.** SQLite has a single writer. Run exactly one container, no
    autoscaling, no rolling overlap. The app is fine under real hostel load; it is
@@ -51,6 +129,8 @@ is the operator escape hatch and also needs the volume.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `DATABASE_URL` | unset | Postgres connection string. Set = Postgres, unset = SQLite. |
+| `PG_POOL_MAX` | `3` | Connections per instance when running on Postgres. |
 | `DATABASE_FILE` | `data/messmate.db` | Absolute path to the SQLite file on the volume. |
 | `BACKUP_DIR` | folder beside the database | Where nightly copies go. Put it on the volume. |
 | `BACKUP_KEEP` | `14` | How many copies to retain. |

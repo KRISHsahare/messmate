@@ -29,9 +29,15 @@ export default async function MenuPage({
       ? params.date
       : today;
 
-  const mess = messById(user.mess_id);
-  const meals = mealViews(user.mess_id, date, user.id);
-  const stats = statsForMess(user.mess_id);
+  const mess = await messById(user.mess_id);
+  const meals = await mealViews(user.mess_id, date, user.id);
+  const stats = await statsForMess(user.mess_id);
+
+  // Each card shows the student's own comment for that meal.
+  const comments = new Map<string, string | null>();
+  for (const meal of meals) {
+    comments.set(meal.menuId, await myCommentFor(meal.menuId, user.id));
+  }
 
   const days = [-1, 0, 1].map((offset) => {
     const value = addDays(today, offset);
@@ -122,7 +128,7 @@ export default async function MenuPage({
             <MealCard
               key={meal.menuId}
               meal={meal}
-              myComment={myCommentFor(meal.menuId, user.id)}
+              myComment={comments.get(meal.menuId) ?? null}
               canRate={date <= today}
             />
           ))}

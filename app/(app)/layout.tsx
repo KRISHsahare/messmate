@@ -2,6 +2,9 @@ import { BottomNav } from "@/components/bottom-nav";
 import { SiteHeader } from "@/components/site-header";
 import { requireUser } from "@/lib/auth";
 
+// Signed-in pages are per-user and live: never prerendered, never cached.
+export const dynamic = "force-dynamic";
+
 export default async function AppLayout({
   children,
 }: {

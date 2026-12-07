@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "My feedback" };
 
 export default async function MyFeedbackPage() {
   const user = await requireStudent();
-  const rows = myFeedback(user.id);
+  const rows = await myFeedback(user.id);
 
   return (
     <div>

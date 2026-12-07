@@ -8,9 +8,13 @@ import type { SessionUser } from "@/lib/auth";
 import { homeForRole } from "@/lib/auth";
 import { unreadNotificationCount } from "@/lib/queries";
 
-export function SiteHeader({ user }: { user: SessionUser | null }) {
+export async function SiteHeader({
+  user,
+}: {
+  user: SessionUser | null;
+}) {
   const items = user ? navItemsFor(user.role) : [];
-  const unread = user ? unreadNotificationCount(user.id) : 0;
+  const unread = user ? await unreadNotificationCount(user.id) : 0;
 
   return (
     <header className="sticky top-0 z-40 border-b border-cream-300/70 bg-cream-100/85 backdrop-blur">

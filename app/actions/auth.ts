@@ -10,7 +10,7 @@ import {
   recordLoginFailure,
   startSession,
 } from "@/lib/auth";
-import { database, newId } from "@/lib/db";
+import { newId, run } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
 import { allMesses, messById, userByEmail } from "@/lib/queries";
 import { isValidEmail, LIMITS } from "@/lib/validation";
@@ -42,7 +42,7 @@ export async function loginAction(
     return { error: "Enter your password.", email };
   }
 
-  const lockedFor = loginLockRemainingMs(email);
+  const lockedFor = await loginLockRemainingMs(email);
   if (lockedFor > 0) {
     const minutes = Math.max(1, Math.ceil(lockedFor / 60000));
     return {
@@ -53,13 +53,13 @@ export async function loginAction(
     };
   }
 
-  const user = authenticate(email, password);
+  const user = await authenticate(email, password);
   if (!user) {
-    recordLoginFailure(email);
+    await recordLoginFailure(email);
     return { error: "That email and password combination is not correct.", email };
   }
 
-  clearLoginFailures(email);
+  await clearLoginFailures(email);
   await startSession(user.id);
   redirect(safeNext(formData.get("next")) ?? homeForRole(user.role));
 }
@@ -93,7 +93,7 @@ export async function signupAction(
     };
   }
 
-  if (userByEmail(email)) {
+  if (await userByEmail(email)) {
     return {
       error: "An account with this email already exists — sign in instead.",
       name,
@@ -101,7 +101,7 @@ export async function signupAction(
     };
   }
 
-  const mess = messById(messId) ?? allMesses()[0];
+  const mess = (await messById(messId)) ?? (await allMesses())[0];
   if (!mess) {
     return {
       error: "No mess is configured yet. Ask your secretary to set one up.",
@@ -111,12 +111,16 @@ export async function signupAction(
   }
 
   const id = newId("user");
-  database()
-    .prepare(
-      `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
-       VALUES (?, ?, ?, 'student', ?, ?, ?)`,
-    )
-    .run(id, email, name, mess.id, hashPassword(password), new Date().toISOString());
+  await run(
+    `INSERT INTO users (id, email, name, role, mess_id, password_hash, created_at)
+     VALUES (?, ?, ?, 'student', ?, ?, ?)`,
+    id,
+    email,
+    name,
+    mess.id,
+    hashPassword(password),
+    new Date().toISOString(),
+  );
 
   await startSession(id);
   redirect("/menu");

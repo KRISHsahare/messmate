@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 export default async function MessesPage() {
   const [user, directory] = await Promise.all([
     getSessionUser(),
-    Promise.resolve(messDirectory()),
+    messDirectory(),
   ]);
 
   return (

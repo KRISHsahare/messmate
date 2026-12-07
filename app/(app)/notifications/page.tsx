@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Notifications" };
 
 export default async function NotificationsPage() {
   const user = await requireUser();
-  const rows = notificationsFor(user.id);
+  const rows = await notificationsFor(user.id);
   const unread = rows.filter((row) => row.readAt === null).length;
 
   return (

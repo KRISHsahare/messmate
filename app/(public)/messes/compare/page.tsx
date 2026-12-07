@@ -39,7 +39,7 @@ export default async function ComparePage({
     .filter(Boolean)
     .slice(0, 3);
 
-  const directory = messDirectory();
+  const directory = await messDirectory();
   const chosen = ids
     .map((id) => directory.find((row) => row.mess.id === id))
     .filter((row): row is MessSummary => Boolean(row));
