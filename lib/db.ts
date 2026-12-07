@@ -319,7 +319,8 @@ async function initialise(): Promise<void> {
   if (!demoDataEnabled()) {
     console.info(
       "[messmate] Empty database and demo data is off (production). " +
-        "Create the first mess and admin with `npm run bootstrap -- --email you@example.com`.",
+        "Sign up at /signup to create the first account and its mess, or run " +
+        "`npm run bootstrap -- --email you@example.com` for a scripted admin.",
     );
     return;
   }

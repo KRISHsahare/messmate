@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { homeForRole, requireUser } from "@/lib/auth";
-import { newId, recordAudit, run, transaction } from "@/lib/db";
+import { get, newId, recordAudit, run, transaction } from "@/lib/db";
 import { messById } from "@/lib/queries";
 
 export type JoinState = { error?: string } | null;
@@ -27,20 +27,42 @@ export async function createMessAction(
   formData: FormData,
 ): Promise<JoinState> {
   const user = await requireUser();
-  const name = String(formData.get("mess_name") ?? "").trim();
-  const location = String(formData.get("location") ?? "").trim();
+
+  // One mess per account: an account that has already joined or set one up can
+  // never add another, so a single signup cannot fill the directory.
+  if (user.mess_id) redirect(homeForRole(user.role));
+
+  const name = String(formData.get("mess_name") ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const location = String(formData.get("location") ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   const price = Number(formData.get("price") ?? 0);
 
-  if (name.length < 2) {
-    return { error: "Give your mess a name." };
+  if (name.length < 2 || name.length > 80) {
+    return { error: "The mess name must be 2 to 80 characters." };
   }
 
-  if (location.length < 2) {
-    return { error: "Add the area your mess is in." };
+  if (location.length < 2 || location.length > 80) {
+    return { error: "Add the area your mess is in (2 to 80 characters)." };
   }
 
   if (!Number.isFinite(price) || price <= 0 || price > 5000) {
     return { error: "Price per meal must be between ₹1 and ₹5000." };
+  }
+
+  // A name is how a mess is recognised in the public directory, so it has to be
+  // unique ignoring case and spacing: no second "Sunrise  Hostel Mess".
+  const clash = await get(
+    "SELECT id FROM messes WHERE lower(name) = lower(?)",
+    name,
+  );
+  if (clash) {
+    return {
+      error:
+        "A mess with that name is already listed. Join it from the list instead.",
+    };
   }
 
   const id = newId("mess");

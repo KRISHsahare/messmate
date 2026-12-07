@@ -307,6 +307,50 @@ test.describe("mobile", () => {
   });
 });
 
+test.describe("joining a mess", () => {
+  test("a new account can set up its own mess and run it", async ({ page }) => {
+    const stamp = Date.now();
+    const email = `e2e-founder-${stamp}@messmate.test`;
+    const messName = `E2E Kitchen ${stamp}`;
+
+    await page.goto("/signup");
+    await page.getByLabel("Full name").fill("Mess Founder");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill("Founder@12345");
+    await page.getByRole("button", { name: "Create account" }).click();
+
+    // Signing up no longer asks for a mess: the picker follows the account.
+    await expect(page).toHaveURL(/\/join-mess$/);
+    await expect(
+      page.getByRole("heading", { name: "Pick your mess" }),
+    ).toBeVisible();
+
+    // Every field is filled each time: a server action resets uncontrolled
+    // inputs, so a retry cannot rely on what the previous attempt typed.
+    const setUpMess = async (name: string) => {
+      await page.getByLabel("Mess name").fill(name);
+      await page.getByLabel("Location").fill("Warje, Pune");
+      await page.getByLabel("Price per meal (₹)").fill("70");
+      await page.getByRole("button", { name: "Set up my mess" }).click();
+    };
+
+    // A listed name is refused, so an existing mess cannot be impersonated.
+    await setUpMess("  Sunrise   Hostel Mess ");
+    await expect(page.getByText(/already listed/)).toBeVisible();
+
+    // A fresh name goes through, and whoever sets it up runs it.
+    await setUpMess(messName);
+    await expect(page).toHaveURL(/\/admin$/);
+    // The console header names the mess they now run (the audit card mentions it
+    // too, hence the exact match).
+    await expect(page.getByText(messName, { exact: true })).toBeVisible();
+
+    // The new mess is what the public directory lists.
+    await page.goto("/messes");
+    await expect(page.getByText(messName).first()).toBeVisible();
+  });
+});
+
 test.describe("access control", () => {
   test("a signed-in student cannot open the admin console", async ({ page }) => {
     await signIn(page, STUDENT, PASSWORD, /\/menu$/);
